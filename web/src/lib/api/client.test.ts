@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { apiFetch, apiDownload, toApiError, ApiError } from "./client";
 
-const BASE = "http://localhost:3000";
+const BASE = "http://localhost:3100";
 
 describe("apiFetch", () => {
   let fetchMock: any;

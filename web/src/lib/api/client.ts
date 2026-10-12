@@ -1,4 +1,5 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
+// Backend NestJS API default port is 3100 (frontend Next.js runs on 3001).
+const BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3100";
 
 function url(path: string) {
   return `${BASE.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
