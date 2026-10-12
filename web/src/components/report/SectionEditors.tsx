@@ -353,7 +353,7 @@ export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved
     <Card><CardHeader><h2 className="font-medium">Section 2.7 — Evidence Photos</h2>
       <p className="text-xs text-slate-500">One independent slot per type per device. PNG/JPEG ≤5MB. Missing = empty cell.</p></CardHeader>
       <CardContent className="space-y-3">
-        {devices.slice(0, 13).map((d: any) => (
+        {devices.map((d: any) => (
           <details key={d.reportDeviceId} className="border rounded p-3">
             <summary className="cursor-pointer text-sm font-medium">{d.aliasRaw}</summary>
             <div className="mt-2 grid grid-cols-1 md:grid-cols-3 gap-2">

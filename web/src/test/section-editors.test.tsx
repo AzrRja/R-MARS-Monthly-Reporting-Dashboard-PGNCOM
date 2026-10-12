@@ -184,6 +184,53 @@ describe("PLAN T — Section editors UI", () => {
     expect(screen.getByLabelText("BATTERY file (REG 1) LAMP_OMM")).toBeInTheDocument();
   });
 
+  it("2.7 renders evidence slots for every supplied device (no 13-device cap)", async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      reportDeviceId: `rd${i + 1}`,
+      aliasRaw: `(REG 1) MEDAN_EV${String(i + 1).padStart(2, "0")}`,
+      subscribeNumber: String(300 + i).padStart(7, "0"),
+      serialNumber: `SN${i + 1}`,
+      radioType: "PNC460 UL",
+    }));
+    const assemblyMany = {
+      ...assemblyData,
+      devicesSnapshot: many,
+      sections: {
+        ...assemblyData.sections,
+        "2.7_evidences": { rows: [] },
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ userId: "u1", username: "a", role: "ADMIN" }), text: async () => "{}" });
+      }
+      if (url.includes("/assembly")) {
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => assemblyMany, text: async () => "{}" });
+      }
+      if (url.includes("/sections")) {
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => sectionBundle, text: async () => "{}" });
+      }
+      if (url.includes("/files")) {
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [], text: async () => "[]" });
+      }
+      if (url.includes("/reports/r1")) {
+        return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => reportData, text: async () => JSON.stringify(reportData) });
+      }
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "{}" });
+    }));
+    render(<ReportDetailPage />);
+    await waitFor(() => expect(screen.getByText("Section 2.7 — Evidence Photos")).toBeInTheDocument());
+
+    // Every supplied device must expose its battery/WLAN/GSM slots (uncapped).
+    for (const d of many) {
+      expect(screen.getByLabelText(`BATTERY evidence ${d.aliasRaw}`)).toBeInTheDocument();
+      expect(screen.getByLabelText(`WLAN DATA USAGE evidence ${d.aliasRaw}`)).toBeInTheDocument();
+      expect(screen.getByLabelText(`GSM DATA USAGE evidence ${d.aliasRaw}`)).toBeInTheDocument();
+    }
+    // 15 devices x 3 slots = 45 file inputs; would be 39 if capped at 13.
+    expect(screen.getAllByLabelText(/ file \(REG 1\) MEDAN_EV/).length).toBe(45);
+  });
+
   it("VIEWER sees no edit controls", async () => {
     (global as any).fetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/me")) {
