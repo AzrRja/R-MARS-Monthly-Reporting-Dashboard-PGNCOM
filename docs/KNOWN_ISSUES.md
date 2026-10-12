@@ -11,33 +11,26 @@ until a targeted fix, regression test, and DOCX/PDF visual verification exist.
 
 ## KI-001 — Section 2.7 evidence images are not embedded and image tokens remain in generated reports
 
-- **Status:** OPEN · **Deferred to:** Phase E (document-generator maintainability)
+- **Status:** FIXED · **Fixed in:** Phase E (`section-27.service.ts`)
 - **Priority:** High — functional defect affecting report evidence
 - **Affected area:** `src/report-generator/section/section-27.service.ts`
 - **Discovered:** during Phase B/C browser + DOCX/PDF verification
-- **Regression status:** Pre-existing. `section-27.service.ts` is unchanged from
+- **Regression status:** Pre-existing. `section-27.service.ts` was unchanged from
   the Phase B/C baseline commit (`c0e8a84`); the defect was **not** introduced by
   Phases B/C.
 
 ### Observed behavior
 
-When evidence bytes exist, `Section27Service.inject` enters the media-swap
-branch and searches each T7 data cell for existing `<a:blip>` image anchors.
+When evidence bytes exist, `Section27Service.inject` entered the media-swap
+branch and searched each T7 data cell for existing `<a:blip>` image anchors.
 The T7 data cells contain **text tokens** such as `{GAMBAR EVIDENCE BATTERY}`
-rather than image anchors. Because no anchors are found, the bytes branch
-neither embeds the uploaded image nor clears the token (the `setCellText(cell, '')`
-clearing call only runs in the `!bytes` branch).
+rather than image anchors. Because no anchors were found, the bytes branch
+neither embedded the uploaded image nor cleared the token (the `setCellText(cell, '')`
+clearing call only ran in the `!bytes` branch).
 
-Consequently:
-
-- Uploaded evidence may not appear in the generated report.
-- `{GAMBAR EVIDENCE BATTERY}` and related tokens may remain visible.
-- Rows **without** uploaded evidence are reported to clear correctly (only the
-  token-clearing path for empty slots executes).
-
-Note: the in-code comment claims T7 cells "contain no w:drawing anchors (text
-tokens only)", yet the bytes-path does not fall through to text clearing — this
-contradiction is the root cause.
+Note: the in-code comment claimed T7 cells "contain no w:drawing anchors (text
+tokens only)", yet the bytes-path did not fall through to text clearing — this
+contradiction was the root cause.
 
 ### Reproduction evidence
 
@@ -48,9 +41,6 @@ contradiction is the root cause.
    `{GAMBAR GSM Data USAGE}`), each located in a `w:tc` with `blips=0`.
 3. Rows without uploaded evidence rendered as blank cells (correct).
 
-Treat the above as reported evidence from the verification run until
-independently reproduced with a fresh upload.
-
 ### Expected behavior
 
 - Uploaded evidence is embedded in the correct Section 2.7 cell.
@@ -59,15 +49,45 @@ independently reproduced with a fresh upload.
 - Other rows, section layout, headers, footers, and the official template remain
   intact.
 
-### Planned remediation
+### Fix (Phase E)
 
-Defer implementation to **Phase E**. Investigate the existing T7 row/cell
-structure and image-injection mechanism, implement the smallest targeted fix,
-add regression tests for populated and empty evidence slots, regenerate
-DOCX/PDF, and visually verify the output.
+When a T7 evidence cell holds no usable `<a:blip>` anchor, the service now:
+
+1. Adds the image bytes as a new `word/media/imageN.{png,jpeg}` part (detected via
+   `detectImageKind`; PNG/JPEG only, matching upload validation).
+2. Registers a new image `<Relationship>` in `word/_rels/document.xml.rels` with a
+   unique `rId` (`nextRelId`) and unique media name (`nextMediaName`).
+3. Clears the placeholder token and appends a valid inline DrawingML `<w:drawing>`
+   run into the cell's existing first paragraph (preserving `w:tcPr`, borders,
+   widths, numbering).
+4. Sizes the image to the slot width (Battery/WLAN/GSM = 2563/2235/2134 twips minus
+   margins) at the source aspect ratio (`imageDimensions`), capped at 2.0 in height.
+
+If an anchor **is** present (future template), the original media-swap path runs
+unchanged as a fallback. When bytes are absent, the token is cleared, the cell is
+left blank, and no media part or relationship is created.
+
+### Verification (Phase E)
+
+- New suite `test/section-27-evidence.spec.ts` (8 tests): image part + rel created,
+  drawing embedded, token removed (bytes present); blank + no media (bytes absent);
+  Battery/WLAN/GSM independent in one row; two devices mapped to correct device and
+  slot by distinct bytes; unique rIds/media names across 12 embeds; aspect ratio +
+  geometry/numbering preserved; anchor fallback swaps bytes.
+- Extended `test/t71-row-expansion.spec.ts`: expanded T7 (13 devices × 3 slots = 39
+  drawings) clears all `{GAMBAR` tokens, keeps numbering, unique SDT ids.
+- Full backend suite 244/244; frontend 66/66; backend + frontend builds exit 0;
+  typecheck exit 0.
+- Blackbox E2E with real uploads (report `cmv4pwt2800007k98xrge3bmv`, LAMPUNG):
+  generated DOCX has 3 new media parts + 3 image rels, row 1 shows 3 drawings/3
+  blips/0 tokens, rows without evidence show 0 drawings/0 tokens, whole doc 0
+  `{GAMBAR}` tokens, all rel ids unique.
+- PDF (28 pages): Section 2.7 on page 22 shows 6 placed images incl. the 3 evidence
+  images at one y-row (3 evidence slots); `{GAMBAR` text absent; PENUTUP on page 26,
+  no overlap.
+- Master template SHA-256 unchanged:
+  `8A76677307D81901F1417DBA051F845BD3AB7D0923F13C7DB555D91F56437D8C`.
 
 ### Release impact
 
-Reports that require Section 2.7 evidence images must not be considered fully
-accepted until this defect is fixed and verified. Other report workflows may be
-evaluated separately according to their requirements.
+Fixed and verified. Section 2.7 evidence images now render in generated DOCX/PDF.

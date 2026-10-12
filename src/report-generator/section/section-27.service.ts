@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { Injectable } from '@nestjs/common';
 import { DocxTemplateService } from '../docx-template.service';
+import { detectImageKind, imageDimensions } from '../../report-data/evidence.util';
 
 export type S27Evidence = { aliasRaw: string; battery: Buffer | null; wlan: Buffer | null; gsm: Buffer | null };
 
@@ -9,6 +10,15 @@ function relTarget(relsXml: string, rId: string): string | null {
   const m = re.exec(relsXml);
   return m ? m[1] : null;
 }
+
+// EMU geometry. 1 twip = 635 EMU. Cell content width from T7 tblGrid dxa values.
+const EMU_PER_TWIP = 635;
+// T7 evidence columns: Battery=2563, WLAN DataUsage=2235, GSM DataUsage=2134 twips.
+const T7_SLOT_TWIPS: Record<number, number> = { 2: 2563, 3: 2235, 4: 2134 };
+// Reserve for cell left/right margins (default 108 twips each side).
+const CELL_MARGIN_TWIPS = 216;
+// Cap height so tall evidence images cannot blow out a row.
+const MAX_IMAGE_HEIGHT_EMU = Math.round(2.0 * 914400);
 
 @Injectable()
 export class Section27Service {
@@ -62,26 +72,207 @@ export class Section27Service {
         const el = cell.nodeName === 'w:tc' ? cell : cell.getElementsByTagName('w:tc')[0];
         if (!el) continue;
         const blips = Array.from(el.getElementsByTagName('a:blip')) as Element[];
-        const relsFile = zip.file('word/_rels/document.xml.rels');
-        if (!relsFile) continue;
-        const relsXml = relsFile.asText();
-        for (const blip of blips) {
-          const rId = blip.getAttribute('r:embed');
-          if (!rId) continue;
-          const target = relTarget(relsXml, rId);
-          if (!target) continue;
-          const partPath = 'word/' + target;
-          const existing = zip.file(partPath);
-          if (!existing) continue;
-          const isPngPart = /\.png$/i.test(partPath);
-          const looksPng = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50;
-          if (isPngPart !== looksPng) continue;
-          zip.file(partPath, bytes);
+        if (blips.length > 0) {
+          // FALLBACK: template (or a future template) provides floating anchors.
+          // Replace the media bytes behind the existing anchor; geometry untouched.
+          const relsXml = this.readRels(zip);
+          if (!relsXml) continue;
+          for (const blip of blips) {
+            const rId = blip.getAttribute('r:embed');
+            if (!rId) continue;
+            const target = relTarget(relsXml, rId);
+            if (!target) continue;
+            const partPath = 'word/' + target;
+            const existing = zip.file(partPath);
+            if (!existing) continue;
+            const isPngPart = /\.png$/i.test(partPath);
+            const looksPng = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50;
+            if (isPngPart !== looksPng) continue;
+            zip.file(partPath, bytes);
+          }
+          continue;
         }
+        // NO ANCHOR: official template T7 evidence cells hold only text tokens
+        // ({GAMBAR ...}). Add an image part + relationship and insert an inline
+        // drawing, then clear the token. Cell geometry/borders preserved.
+        const relId = this.addImagePart(zip, bytes, ci);
+        if (!relId) continue;
+        // Clear the token first (keeps w:tcPr/w:p first-paragraph structure), then
+        // append the drawing run into that same paragraph so no stray empty runs
+        // remain and the cell stays a valid single-paragraph w:tc.
+        this.tpl.setCellText(cell, '');
+        const tc = this.tpl.findDeepTc(cell);
+        const hostP = tc?.getElementsByTagName('w:p')[0] as Element | undefined;
+        const run = this.buildImageRun(el.ownerDocument!, relId, bytes, ci);
+        if (run && hostP) hostP.appendChild(run);
+        else if (run && tc) tc.appendChild(run);
       }
     }
     // T.7.1 no-silent-loss: rendered aliases must equal the snapshot exactly.
     // (verify reads the alias column, so it holds with or without evidence bytes.)
     this.tpl.verifyRenderedDevices(t7, 1, 0, reportDevices.map(d => d.aliasRaw), '2.7');
+  }
+
+  private readRels(zip: any): string | null {
+    const relsFile = zip.file('word/_rels/document.xml.rels');
+    if (!relsFile) return null;
+    return relsFile.asText();
+  }
+
+  private writeRels(zip: any, relsXml: string) {
+    zip.file('word/_rels/document.xml.rels', relsXml);
+  }
+
+  /** Next free numeric media filename in word/media/ (imageN.ext). */
+  private nextMediaName(zip: any, ext: string): string {
+    let max = 0;
+    for (const key of Object.keys(zip.files)) {
+      const m = /^word\/media\/image(\d+)\./i.exec(key);
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    }
+    return 'image' + (max + 1) + '.' + ext;
+  }
+
+  /** Next free rId (rIdN) in document.xml.rels. */
+  private nextRelId(relsXml: string): string {
+    let max = 0;
+    const re = /Id="rId(\d+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(relsXml)) !== null) max = Math.max(max, parseInt(m[1], 10));
+    return 'rId' + (max + 1);
+  }
+
+  /**
+   * Add image bytes as a new media part and register an image relationship.
+   * Returns the new rId, or null when the bytes are not a supported image.
+   */
+  private addImagePart(zip: any, bytes: Buffer, slotIndex: number): string | null {
+    const kind = detectImageKind(bytes);
+    if (!kind) return null;
+    const ext = kind === 'png' ? 'png' : 'jpeg';
+    const relsXml = this.readRels(zip);
+    if (!relsXml) return null;
+    const mediaName = this.nextMediaName(zip, ext);
+    zip.file('word/media/' + mediaName, bytes);
+    const rId = this.nextRelId(relsXml);
+    const rel = '<Relationship Id="' + rId + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' + mediaName + '"/>';
+    const updated = relsXml.replace(/<\/Relationships>\s*$/, rel + '</Relationships>');
+    const finalXml = updated === relsXml ? relsXml.replace('</Relationships>', rel + '</Relationships>') : updated;
+    this.writeRels(zip, finalXml);
+    void slotIndex;
+    return rId;
+  }
+
+  /**
+   * Build a <w:r> carrying an inline DrawingML image anchored to rId.
+   * Unsized/unknown images fall back to a 4:3 box. Aspect ratio preserved;
+   * image never exceeds the available cell width.
+   */
+  private buildImageRun(doc: Document, rId: string, bytes: Buffer, slotIndex: number): Element | null {
+    const kind = detectImageKind(bytes);
+    const dims = kind ? imageDimensions(bytes, kind) : null;
+    const availTwips = (T7_SLOT_TWIPS[slotIndex] ?? 2000) - CELL_MARGIN_TWIPS;
+    const availW = Math.max(1, availTwips) * EMU_PER_TWIP;
+    let w = availW;
+    let h = Math.round(availW * 3 / 4);
+    if (dims && dims.width > 0 && dims.height > 0) {
+      const ratio = dims.height / dims.width;
+      h = Math.round(w * ratio);
+      if (h > MAX_IMAGE_HEIGHT_EMU) {
+        h = MAX_IMAGE_HEIGHT_EMU;
+        w = Math.round(h / ratio);
+      }
+    }
+    const docId = Math.floor(Math.random() * 100000) + 1000;
+
+    const r = doc.createElement('w:r');
+    const drawing = doc.createElement('w:drawing');
+    drawing.setAttribute('xmlns:wp', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing');
+    drawing.setAttribute('xmlns:a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    drawing.setAttribute('xmlns:pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+    drawing.setAttribute('xmlns:r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+
+    const inline = doc.createElement('wp:inline');
+    inline.setAttribute('distT', '0');
+    inline.setAttribute('distB', '0');
+    inline.setAttribute('distL', '0');
+    inline.setAttribute('distR', '0');
+
+    const extent = doc.createElement('wp:extent');
+    extent.setAttribute('cx', String(w));
+    extent.setAttribute('cy', String(h));
+    inline.appendChild(extent);
+
+    const effect = doc.createElement('wp:effectExtent');
+    effect.setAttribute('l', '0');
+    effect.setAttribute('t', '0');
+    effect.setAttribute('r', '0');
+    effect.setAttribute('b', '0');
+    inline.appendChild(effect);
+
+    const docPr = doc.createElement('wp:docPr');
+    docPr.setAttribute('id', String(docId));
+    docPr.setAttribute('name', 'Evidence Image ' + docId);
+    inline.appendChild(docPr);
+
+    const cNvFrame = doc.createElement('wp:cNvGraphicFramePr');
+    const locks = doc.createElement('a:graphicFrameLocks');
+    locks.setAttribute('xmlns:a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    locks.setAttribute('noChangeAspect', '1');
+    cNvFrame.appendChild(locks);
+    inline.appendChild(cNvFrame);
+
+    const graphic = doc.createElement('a:graphic');
+    graphic.setAttribute('xmlns:a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    const graphicData = doc.createElement('a:graphicData');
+    graphicData.setAttribute('uri', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+
+    const pic = doc.createElement('pic:pic');
+    pic.setAttribute('xmlns:pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+
+    const nvPicPr = doc.createElement('pic:nvPicPr');
+    const cNvPr = doc.createElement('pic:cNvPr');
+    cNvPr.setAttribute('id', String(docId));
+    cNvPr.setAttribute('name', 'Evidence ' + docId);
+    nvPicPr.appendChild(cNvPr);
+    const cNvPicPr = doc.createElement('pic:cNvPicPr');
+    const picLocks = doc.createElement('a:picLocks');
+    picLocks.setAttribute('noChangeAspect', '1');
+    cNvPicPr.appendChild(picLocks);
+    nvPicPr.appendChild(cNvPicPr);
+    pic.appendChild(nvPicPr);
+
+    const blipFill = doc.createElement('pic:blipFill');
+    const blip = doc.createElement('a:blip');
+    blip.setAttribute('r:embed', rId);
+    blipFill.appendChild(blip);
+    const stretch = doc.createElement('a:stretch');
+    stretch.appendChild(doc.createElement('a:fillRect'));
+    blipFill.appendChild(stretch);
+    pic.appendChild(blipFill);
+
+    const spPr = doc.createElement('pic:spPr');
+    const xfrm = doc.createElement('a:xfrm');
+    const off = doc.createElement('a:off');
+    off.setAttribute('x', '0');
+    off.setAttribute('y', '0');
+    const ext = doc.createElement('a:ext');
+    ext.setAttribute('cx', String(w));
+    ext.setAttribute('cy', String(h));
+    xfrm.appendChild(off);
+    xfrm.appendChild(ext);
+    spPr.appendChild(xfrm);
+    const prstGeom = doc.createElement('a:prstGeom');
+    prstGeom.setAttribute('prst', 'rect');
+    prstGeom.appendChild(doc.createElement('a:avLst'));
+    spPr.appendChild(prstGeom);
+    pic.appendChild(spPr);
+
+    graphicData.appendChild(pic);
+    graphic.appendChild(graphicData);
+    inline.appendChild(graphic);
+    drawing.appendChild(inline);
+    r.appendChild(drawing);
+    return r;
   }
 }

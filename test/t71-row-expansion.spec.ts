@@ -243,4 +243,29 @@ describe('T.7.1 — dynamic row expansion + no silent data loss', () => {
     const noOf = (tr: Element) => tpl.getCellText(tpl.getLogicalCells(tr)[0]).trim();
     expect(allTrs(t6).slice(1).map(noOf)).toEqual(rows.map((_, i) => String(i + 1)));
   });
+
+  test('KI-001: expanded T7 rows clear {GAMBAR} tokens when evidence bytes present', () => {
+    const { zip } = tpl.loadZip();
+    const doc = tpl.parseDocXml(tpl.getDocXml(zip));
+    const devices = mkDevices(13, 'LAMP');
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M9Qz0AEYBxVSFUAABq7BgfIf0b4AAAAAElFTkSuQmCC',
+      'base64',
+    );
+    s27.inject(doc, devices as any,
+      devices.map(d => ({ aliasRaw: d.aliasRaw, battery: png, wlan: png, gsm: png })), zip);
+
+    const t7 = table(doc, 5, 14);
+    expect(allTrs(t7).length).toBe(14);
+    const ser = new (require('@xmldom/xmldom').XMLSerializer)();
+    const xml = ser.serializeToString(t7);
+    expect(xml).not.toContain('{GAMBAR');
+    // 13 devices x 3 slots = 39 embedded drawings
+    expect((xml.match(/<w:drawing/g) || []).length).toBe(39);
+    // geometry + numbering intact
+    expect(tpl.getLogicalCells(allTrs(t7)[0]).length).toBe(5);
+    const noOf = (tr: Element) => tpl.getCellText(tpl.getLogicalCells(tr)[0]).trim();
+    expect(allTrs(t7).slice(1).map(noOf)).toEqual(devices.map((_, i) => String(i + 1)));
+    expect(sdtIdsUnique(doc).unique).toBe(true);
+  });
 });
