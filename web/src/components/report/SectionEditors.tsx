@@ -55,6 +55,7 @@ export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId
 }
 
 import { HMS_RE, parseHMS, formatHMS, validateDurationDraft } from "@/lib/report/duration";
+import { MGMT_NUMERIC, MGMT_COMPARATORS, NUMERIC_RE_UI, QUOTA_OPTIONS, PARAMS, EVIDENCE_SLOTS } from "@/lib/report/section-config";
 
 export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { reportId: string; rows: any[]; total: string | null; canEdit: boolean; onSaved: () => void }) {
   const [draft, setDraft] = useState<Record<string, { h: string; m: string; s: string }>>({});
@@ -152,27 +153,6 @@ export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { r
   );
 }
 
-const MGMT_NUMERIC = [
-  ["batteryLevelRaw", "Battery Level (%)", { min: 0, max: 100 }],
-  ["wifiCurrentRaw", "WiFi Usage (MB)", { min: 0 }],
-  ["wifiPrevRaw", "WiFi Usage (MB) P-1", { min: 0 }],
-  ["gsmCurrentRaw", "GSM Usage (MB)", { min: 0 }],
-  ["gsmPrevRaw", "GSM Usage (MB) P-1", { min: 0 }],
-] as const;
-const MGMT_COMPARATORS = [
-  ["wifiComparisonRaw", "Compiring Usage WiFi"],
-  ["gsmComparisonRaw", "Compiring Usage GSM"],
-] as const;
-const NUMERIC_RE_UI = /^(\d+(\.\d+)?|\.\d+)?$/;
-
-const QUOTA_OPTIONS = [
-  { value: "", label: "—" },
-  { value: "<", label: "< 80%" },
-  { value: ">", label: "> 80%" },
-  { value: "O", label: "O / OK" },
-  { value: "N", label: "N / NOK" },
-] as const;
-
 export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void }) {
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -238,11 +218,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
       </CardContent></Card>
   );
 }
-
-const PARAMS = [
-  ["OS", "Operating System"], ["APP", "Application"], ["CAMERA", "Camera"], ["LCD", "LCD"],
-  ["NETWORK", "Network"], ["CHARGE", "Charge"], ["MODULATION", "Modulation Check"],
-] as const;
 
 export function Section24Editor({ reportId, rows, canEdit, onSaved }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void }) {
   const { saving, msg, run } = useSave();
@@ -334,12 +309,6 @@ export function Section26Editor({ reportId, link, canEdit, onSaved }: { reportId
       </CardContent></Card>
   );
 }
-
-const EVIDENCE_SLOTS = [
-  { type: "BATTERY", label: "BATTERY" },
-  { type: "WLAN", label: "WLAN DATA USAGE" },
-  { type: "GSM", label: "GSM DATA USAGE" },
-] as const;
 
 function EvidenceSlot({ reportId, device, slot, current, canEdit, saving, onUpload, onDelete }: {
   reportId: string; device: any; slot: { type: string; label: string }; current: any; canEdit: boolean; saving: boolean;
