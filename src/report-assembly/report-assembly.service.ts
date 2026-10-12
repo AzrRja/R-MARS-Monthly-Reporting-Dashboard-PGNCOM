@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReportDataContract } from './dto/report-data.dto';
 import { parseHmsSeconds, secondsToHms } from '../common/time.util';
 import { isoToDisplayOrRaw as fmtDate } from '../common/date.util';
+import { expectedDeviceCount } from './report-assembly.config';
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -220,13 +221,15 @@ export class ReportAssemblyService {
     // T.7 §13: expected snapshot size follows the area's own device count
     // (gap 0000175 never invented). Exact expectations come from the scoped
     // snapshot itself — the check guards empty snapshots and leakage.
-    const expectedByArea: Record<string, number> = { LAMPUNG: 13, MEDAN: 30, BATAM: 12, DUMAI: 10, PALEMBANG: 10 };
-    const expected = expectedByArea[String(report.area || '').toUpperCase()] ?? devices.length;
+    const expected = expectedDeviceCount(report.area, devices.length);
     add('snapshotCount', devices.length > 0 && devices.length <= expected && devices.length === expected, `report_devices ${report.area} expected ${expected} (gap 0000175 not invented): ${devices.length}`);
     add('snapshotGap', !devices.some(d => d.subscribeNumberRaw === '0000175'), 'no 0000175 in snapshot (B10 DEFER preserved)');
     add('subscribeString', devices.every(d => /^\d{7}$/.test(d.subscribeNumberRaw)) || devices.every(d => !d.subscribeNumberRaw), 'subscribe STRING 7 digits');
     add('aliasRawExact', devices.every(d => !!d.aliasRaw), 'aliasRaw exact present');
     add('aliasNormalized', devices.every(d => d.aliasNormalized === d.aliasRaw.trim().replace(/\s+/g, ' ')), 'aliasNormalized S1+S2 view');
+    // --- Informational invariants: always PASS. These document confirmed
+    // raw-only / template-fidelity decisions (B01–B13) in the response so the
+    // UI can surface them. They do not compute a pass/fail condition.
     add('groupingSKU', true, 'groupingChannelRaw verbatim SKU (B11) — snapshot has null until grouping import, correct per safe subset');
     add('115 tcW', true, 'B01 spacer 115 is tcW w=115 pct width, not business value — no column invented');
     add('Jawal', true, 'SOURCE_TEXT Jawal preserved (B02 CONFIRM provisional) — no autocorrect');
