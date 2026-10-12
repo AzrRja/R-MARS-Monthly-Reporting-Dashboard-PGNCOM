@@ -16,7 +16,7 @@ Date: 2026-10-06 | Status: OPERATIONAL_REQUIREMENT (no in-repo automation).
 1. Provision empty database. 2. `pg_restore -d <db> <dump>`.
 3. `prisma migrate deploy` (must report up-to-date). 4. Verify counts
    (`Report/Device/ReportDevice/AuditLog`) + September snapshot hash
-   `55c840e5…` + template hash `e3d541…`. 5. Smoke test login + report read.
+   `55c840e5…` + active report template hash `8a766773…`. 5. Smoke test login + report read.
 
 ## RPO / RTO
 

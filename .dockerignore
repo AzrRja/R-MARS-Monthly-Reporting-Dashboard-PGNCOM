@@ -11,6 +11,7 @@ web/node_modules
 web/.next
 prisma/migrations/.tmp
 bahan/*
-!bahan/01-template-report/
-bahan/01-template-report/*
-!bahan/01-template-report/MONTHLY REPORT REGION I AREA LAMPUNG September.docx
+# Canonical official report template (single source of truth for all
+# environments: dev, tests, fidelity validation, and the Docker image).
+new template/*
+!new template/MONTHLY REPORT Template.docx
