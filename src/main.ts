@@ -4,8 +4,11 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { SafeHttpFilter } from './common/safe-http.filter';
+import { validateProductionEnv } from './common/env-validation';
 
 async function bootstrap() {
+  validateProductionEnv();
+
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn', 'log'] });
   app.enableShutdownHooks();
 
