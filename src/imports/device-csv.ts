@@ -122,7 +122,8 @@ export function validateCsvUpload(file: {
     throw Object.assign(new Error('FILE_REJECTED: binary content is not valid CSV'), { code: 'FILE_REJECTED' });
   }
   const text = file.buffer.toString('utf8');
-  if (text.includes('�') && !file.buffer.equals(Buffer.from(text, 'utf8'))) {
+  // U+FFFD replacement char appears when bytes are not valid UTF-8.
+  if (text.includes('\uFFFD') && !file.buffer.equals(Buffer.from(text, 'utf8'))) {
     throw Object.assign(new Error('FILE_REJECTED: unsupported encoding (UTF-8 required)'), { code: 'FILE_REJECTED' });
   }
   return { fileName: name, fileHash: sha256Bytes(file.buffer) };
