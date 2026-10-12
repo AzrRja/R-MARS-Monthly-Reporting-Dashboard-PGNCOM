@@ -5,6 +5,16 @@ import { AuthActor } from '../audit/audit-actions';
 import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW } from './evidence.util';
 import { parseHmsSeconds, normalizeWholeSeconds } from '../common/time.util';
 import { isoToDisplay as toDisplay } from '../common/date.util';
+import {
+  isDateString,
+  isNumericValue,
+  isComparator,
+  isQuotaFlag,
+  isHttpUrl,
+  INSPECTION_PARAMS,
+  MGMT_NUMERIC_FIELDS,
+  MGMT_COMPARATOR_FIELDS,
+} from './section-validation';
 
 type Meta = { ipAddress?: string; userAgent?: string };
 
@@ -14,47 +24,10 @@ function ensureReportScope(reportDevice: { reportId: string } | null, reportId: 
   }
 }
 
-function isDateString(v: string | null | undefined): boolean {
-  if (v == null || v === '') return true;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const d = new Date(v + 'T00:00:00Z');
-  return !isNaN(d.getTime());
-}
-
 // T.7 A: canonical duration is TOTAL SECONDS (integer >= 0).
 // Accept HH:MM:SS string or total seconds number. Store both rawDuration (legacy) and durationSeconds.
 // rawDuration is kept for legacy display compatibility; durationSeconds is authoritative for sums.
 // parseHmsSeconds / normalizeWholeSeconds live in ../common/time.util (shared with report-assembly).
-
-
-// T.7 §8: numeric MEASURE fields accept digits with optional decimals only.
-// Comparators travel in their own SELECT fields, never inside values.
-function isNumericValue(v: string | null | undefined): boolean {
-  if (v == null || v === '') return true;
-  return /^(\d+(\.\d+)?|\.\d+)$/.test(v.trim());
-}
-
-function isComparator(v: string | null | undefined): boolean {
-  if (v == null || v === '') return true;
-  return v === '<' || v === '>';
-}
-
-function isQuotaFlag(v: string | null | undefined): boolean {
-  if (v == null || v === '') return true;
-  return v === '<' || v === '>' || v === 'O' || v === 'N';
-}
-
-function isHttpUrl(v: string | null | undefined): boolean {
-  if (v == null || v === '') return true;
-  try {
-    const u = new URL(v);
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-const INSPECTION_PARAMS = ['OS', 'APP', 'CAMERA', 'LCD', 'NETWORK', 'CHARGE', 'MODULATION'] as const;
 
 @Injectable()
 export class ReportDataService {
@@ -141,14 +114,14 @@ export class ReportDataService {
     }
     // T.7 §5–§8: numeric MEASURE fields are numeric-only; comparators and the
     // quota flag are controlled SELECT values, never free text.
-    for (const f of ['batteryLevelRaw', 'wifiCurrentRaw', 'wifiPrevRaw', 'gsmCurrentRaw', 'gsmPrevRaw'] as const) {
+    for (const f of MGMT_NUMERIC_FIELDS) {
       if (!isNumericValue(dto[f])) throw new BadRequestException({ code: 'INVALID_NUMERIC', message: `${f} must be numeric (digits, optional decimals)` });
     }
     if (dto.batteryLevelRaw != null && dto.batteryLevelRaw !== '') {
       const n = Number((dto.batteryLevelRaw as string).trim());
       if (!Number.isFinite(n) || n < 0 || n > 100) throw new BadRequestException({ code: 'INVALID_BATTERY', message: 'batteryLevelRaw must be 0-100' });
     }
-    for (const f of ['wifiComparisonRaw', 'gsmComparisonRaw'] as const) {
+    for (const f of MGMT_COMPARATOR_FIELDS) {
       if (!isComparator(dto[f])) throw new BadRequestException({ code: 'INVALID_COMPARATOR', message: `${f} must be < or >` });
     }
     if (!isQuotaFlag(dto.gsm80PctRaw)) throw new BadRequestException({ code: 'INVALID_QUOTA_FLAG', message: 'gsm80PctRaw must be <, >, O, or N' });
