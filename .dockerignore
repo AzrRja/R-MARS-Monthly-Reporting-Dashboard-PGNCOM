@@ -1,0 +1,16 @@
+node_modules
+dist
+.next
+.git
+.env
+.env.*
+*.log
+generated
+coverage
+web/node_modules
+web/.next
+prisma/migrations/.tmp
+bahan/*
+!bahan/01-template-report/
+bahan/01-template-report/*
+!bahan/01-template-report/MONTHLY REPORT REGION I AREA LAMPUNG September.docx

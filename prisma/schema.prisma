@@ -1,0 +1,418 @@
+// R-MARS — RAW-ONLY SAFE SUBSET (PLAN G)
+// DESIGN INPUT: FINAL_DOMAIN_CONTRACT.md + FINAL_DATA_DICTIONARY.md (provisional, F2.1 normalized)
+//               PRISMA_GO_GATE.md — CONDITIONAL GO for subset only — PRISMA FULL DOMAIN = NO-GO
+//               F2_DECISION_GATE_REPORT.md — 7 CONFIRM (B01 SPACER, B02 Jawal, B03 Compiring, B07 OMITTED, B08 O/N, B09 REPRODUCE, B13a REFERENCE) + 6 DEFER + B13b
+// SOURCE FILES WERE NOT MODIFIED (LastWriteTime 10/1 04:24)
+// BLOCKED / RAW-TBD (must stay nullable STRING raw, no typed/semantic, no enum, no unique):
+//   B04: "-" (IMEI + T4) · B05: ">" / "<" / GSM 80% quota · B06: 664/741 alignment
+//   B10: 0000175 gap · B11: SKU vs SKUD · B12: P-1 · B13b: quota
+// Preserved as SOURCE_TEXT: "Jawal" (B02), "Compiring" (B03), alias_raw exact (inc. double-space), "SKU" raw (B11)
+// 115 is tcW w=115 type=pct width (B01), not business value
+// Identifiers are STRING exact ("0000163" stays "0000163", never 163) — AGENTS §17.9
+// alias_raw is source-of-truth for report fidelity; aliasNormalized is separate view (ALIAS_MATCHING_RULES S1+S2)
+// report_devices is historical snapshot (immutable FK+copy), not JOIN to current devices (AGENTS §7)
+// Human PIC signature PENDING — provisional final; PRISMA FULL DOMAIN stays NO-GO
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ReportStatus {
+  DRAFT
+  REVIEW
+  GENERATED
+  ARCHIVED
+}
+
+enum ImportConflictResolution {
+  UNRESOLVED
+  RESOLVED
+  REVIEWED
+}
+
+enum AuditAction {
+  IMPORT_PREVIEW
+  IMPORT_EXECUTED
+  IMPORT_REUSED
+  CONFLICT_DETECTED
+  CONFLICT_RESOLVED
+  REPORT_VALIDATED
+  REPORT_GENERATED
+  REPORT_ARCHIVED
+  REPORT_SECTION_UPDATED
+  REPORT_EVIDENCE_UPLOADED
+  REPORT_EVIDENCE_REPLACED
+  REPORT_EVIDENCE_DELETED
+}
+
+// ── AREA MASTER — PLAN T.2 authoritative selectable areas ────────────────
+// Source: established domain values from schema comment (REGION I areas).
+// Report.area stores the area NAME as snapshot (existing strategy preserved);
+// this table is the selectable registry, not a FK (display names may change,
+// historical reports keep their stored snapshot value).
+model Area {
+  id        String   @id @default(cuid())
+  code      String   @unique // e.g. LAMPUNG — canonical identifier
+  name      String // human-readable display name
+  region    String   @default("REGION I")
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive, sortOrder])
+  @@map("areas")
+}
+
+// ── REPORT ───────────────────────────────────────────────────────────────
+model Report {
+  id              String       @id @default(cuid())
+  title           String       @default("Monthly Report Region 1") // T.7 canonical cover title — read-only, never user-typed
+  region          String       // REGION I — AUTO, cover "REGION I"
+  area            String       // LAMPUNG / MEDAN / BATAM / DUMAI / PALEMBANG — filter 13 LAMP
+  periodStart     DateTime     @map("period_start") // custom, not calendar month (AGENTS §4) — e.g. 2026-08-21
+  periodEnd       DateTime     @map("period_end")
+  contractNumber  String?      @map("contract_number") // REFERENCE 061200.PK/HK.02/OMM/2024 — header all pages
+  templateVersion String       @map("template_version") // hash/semver 6.76MB DOCX — pin template (AGENTS §11.4)
+  reportVersion   Int          @default(1) @map("report_version") // auto-inc, separate from templateVersion
+  status          ReportStatus @default(DRAFT)
+  generatedAt     DateTime?    @map("generated_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  reportDevices     ReportDevice[]
+  permitAttachments PermitAttachment[]
+  importLogs        ImportLog[]
+  reportFiles       ReportFile[]
+  scheduleEntries   PreventiveScheduleEntry[]
+  callDurations     CallDurationEntry[]
+  deviceManagements DeviceManagementEntry[]
+  inspections       PreventiveInspectionEntry[]
+  correctiveEntries CorrectiveMaintenanceEntry[]
+  scheduleLink      ReportScheduleLink?
+  evidences         ReportEvidence[]
+
+  // Safe unique with caveat — prevent duplicate Lampung same range (custom period)
+  @@unique([area, periodStart, periodEnd])
+  @@index([area, periodStart])
+  @@map("reports")
+}
+
+// ── DEVICE MASTER (75 devices) — no business @unique (BLOCKED B10/B11 + spacing) ──
+model Device {
+  id              String   @id @default(cuid())
+  aliasRaw        String   @map("alias_raw") // exact incl. spaces/double-space — source-of-truth (CONFLICT_LOG #1–2)
+  aliasNormalized String?  @map("alias_normalized") // view S1 trim + S2 collapse — never replaces raw (ALIAS_MATCHING_RULES)
+  location        String // Medan/Batam/Dumai/Palembang/Lampung — AUTO
+  radioType       String   @map("radio_type") // PNC460 UL / VM580D / PNC360s / MNC360
+  serialNumber    String   @map("serial_number") // STRING exact "23N07A0001" — no @unique (BLOCKED, needs dedup)
+  subscribeNumber String   @map("subscribe_number") // STRING "0000163" leading zero — no @unique (BLOCKED B10 gap 0000175)
+  gsmNumber       String?  @map("gsm_number") // STRING "08118…" or null — not unique (SIM swap)
+  imei1           String?  @map("imei_1") // STRING "8647…" 15d or "-" raw (B04 KEEP RAW) — nullable, no unique
+  imei2           String?  @map("imei_2") // "-" raw for VM580D/PNC360s single — B04 DEFER keeps raw STRING
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  reportDevices ReportDevice[]
+
+  @@index([aliasRaw])
+  @@index([subscribeNumber])
+  @@index([serialNumber])
+  @@map("devices")
+}
+
+// ── REPORT SNAPSHOT — immutable FK+copy (AGENTS §7) ─────────────────────
+model ReportDevice {
+  id                  String   @id @default(cuid())
+  reportId            String   @map("report_id")
+  deviceId            String   @map("device_id")
+  aliasRaw            String   @map("alias_raw") // exact copy at snapshot_at
+  aliasNormalized     String?  @map("alias_normalized") // view copy
+  serialNumberRaw     String   @map("serial_number_raw") // "23N07A0001"
+  subscribeNumberRaw  String   @map("subscribe_number_raw") // "0000163" STRING — gap 0000175 not invented (B10)
+  gsmNumberRaw        String?  @map("gsm_number_raw") // "08118…" or null
+  imei1Raw            String?  @map("imei_1_raw") // "-" raw preserved (B04)
+  imei2Raw            String?  @map("imei_2_raw")
+  locationRaw         String   @map("location_raw")
+  radioTypeRaw        String   @map("radio_type_raw")
+  groupingChannelRaw  String?  @map("grouping_channel_raw") // denormalized "Operation 1, Lokal …" verbatim "SKU" (B11 DEFER, never SKU->SKUD)
+  snapshotAt          DateTime @default(now()) @map("snapshot_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id])
+
+  scheduleEntries   PreventiveScheduleEntry[]
+  callDurations     CallDurationEntry[]
+  deviceManagements DeviceManagementEntry[]
+  inspections       PreventiveInspectionEntry[]
+  correctiveEntries CorrectiveMaintenanceEntry[]
+  evidences         ReportEvidence[]
+
+  @@unique([reportId, deviceId]) // READY — one snapshot per device per report
+  @@index([reportId])
+  @@index([deviceId])
+  @@map("report_devices")
+}
+
+// ── PERMIT — supporting doc, not master (AGENTS §15) Page 25/26 ──────────
+model PermitAttachment {
+  id               String   @id @default(cuid())
+  reportId         String   @map("report_id")
+  fileName         String   @map("file_name") // preserve original
+  objectKey        String   @map("object_key") // MinIO/S3 key
+  mimeType         String   @map("mime_type") // application/pdf / image/jpeg / image/png
+  fileSize         Int?     @map("file_size")
+  uploadedBy       String?  @map("uploaded_by")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("permit_attachments")
+}
+
+// ── IMPORT LOGS — AGENTS §17.7 inserted/updated/skipped/failed ───────────
+model ImportLog {
+  id         String   @id @default(cuid())
+  reportId   String?  @map("report_id") // nullable for master import
+  sourceName String   @map("source_name") // e.g. Rekapitulasi_Perangkat_Radio_POC.csv
+  sourceType String   @map("source_type") // DEVICES_CSV / GROUPING_CSV / MASTER_XLSX
+  fileName   String?  @map("file_name")
+  fileHash   String?  @map("file_hash") // SHA256
+  status     String   @default("PENDING") @map("status") // PENDING/SUCCESS/FAILED — STRING raw (not enum, safe)
+  inserted   Int      @default(0)
+  updated    Int      @default(0)
+  skipped    Int      @default(0)
+  failed     Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  report          Report?         @relation(fields: [reportId], references: [id])
+  conflictRecords ConflictRecord[]
+
+  @@index([reportId])
+  @@map("import_logs")
+}
+
+// ── CONFLICT RECORDS — DATA_CONFLICT_POLICY Rules 1–8 ───────────────────
+model ConflictRecord {
+  id              String                    @id @default(cuid())
+  importLogId     String                    @map("import_log_id")
+  fieldName       String                    @map("field_name") // e.g. alias, subscribe_number, SKU
+  sourceValue     String                    @map("source_value") // raw from file — verbatim
+  existingValue   String?                   @map("existing_value") // raw existing
+  sourceName      String?                   @map("source_name") // file/source A
+  normalizedMatch String?                   @map("normalized_match") // safe-normalized match (S1+S2)
+  resolution      ImportConflictResolution  @default(UNRESOLVED) @map("resolution")
+  resolutionType  String?                   @map("resolution_type") // KEEP_EXISTING / ACCEPT_SOURCE / MARK_AS_REVIEWED (PLAN P)
+  resolvedBy      String?                   @map("resolved_by") // actor userId from server auth context (PLAN P)
+  resolvedAt      DateTime?                 @map("resolved_at")
+  resolutionMeta  String?                   @map("resolution_meta") // JSON before/after (PLAN P)
+  decidedBy       String?                   @map("decided_by") // legacy free-text (PLAN O); superseded by resolvedBy
+  decidedAt       DateTime?                 @map("decided_at")
+  createdAt       DateTime                  @default(now()) @map("created_at")
+
+  importLog ImportLog @relation(fields: [importLogId], references: [id], onDelete: Cascade)
+
+  @@index([importLogId])
+  @@map("conflict_records")
+}
+
+// ── AUDIT LOG — PLAN P immutable trail (append-only, no update/delete API) ─
+model AuditLog {
+  id          String      @id @default(cuid())
+  actorUserId String      @map("actor_user_id") // from server auth context, never request body
+  actorRole   String      @map("actor_role")
+  action      AuditAction
+  entityType  String      @map("entity_type") // e.g. ImportLog / ConflictRecord / Report
+  entityId    String      @map("entity_id")
+  metadata    String? // JSON forensic context (counts, hashes, before/after) — never secrets
+  ipAddress   String?     @map("ip_address")
+  userAgent   String?     @map("user_agent")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
+}
+
+// ── REPORT OPERATIONAL DATA — PLAN T manual Section 2 entry ───────────────
+// Report-scoped rows keyed to ReportDevice snapshot (never Device master).
+// All value columns are nullable raw STRING/date-safe TEXT — no semantic enums,
+// no autocorrect, empty stays empty. ReportDevice snapshot itself is untouched.
+model PreventiveScheduleEntry {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  reportDeviceId String   @map("report_device_id")
+  plannedCurrent String?  @map("planned_current") // DD/MM/YYYY display string, validated date
+  realizedCurrent String? @map("realized_current")
+  description    String? // multiline paragraph, line breaks preserved
+  plannedNext    String?  @map("planned_next")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, reportDeviceId])
+  @@index([reportId])
+  @@map("preventive_schedule_entries")
+}
+
+model CallDurationEntry {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  reportDeviceId String   @map("report_device_id")
+  rawDuration    String?  @map("raw_duration") // legacy HH:MM:SS validated string or null (blank allowed)
+  durationMinutes Int?    @map("duration_minutes") // T.7 canonical minutes — integer >= 0, wins over rawDuration when present
+  durationSeconds Int?    @map("duration_seconds") // T.7 A canonical seconds — integer >= 0, wins over rawDuration when present
+  note           String? // optional note
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, reportDeviceId])
+  @@index([reportId])
+  @@map("call_duration_entries")
+}
+
+model DeviceManagementEntry {
+  id                String   @id @default(cuid())
+  reportId          String   @map("report_id")
+  reportDeviceId    String   @map("report_device_id")
+  lastCheckedRaw    String?  @map("last_checked_raw") // date picker value, stored display string
+  batteryLevelRaw   String?  @map("battery_level_raw") // raw STRING, e.g. "97", "%" semantics TBD
+  wifiCurrentRaw    String?  @map("wifi_current_raw") // raw STRING incl. "-" ">" "<"
+  wifiPrevRaw       String?  @map("wifi_prev_raw")
+  wifiComparisonRaw String?  @map("wifi_comparison_raw")
+  gsmCurrentRaw     String?  @map("gsm_current_raw")
+  gsmPrevRaw        String?  @map("gsm_prev_raw")
+  gsmComparisonRaw  String?  @map("gsm_comparison_raw")
+  gsm80PctRaw       String?  @map("gsm_80pct_raw")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, reportDeviceId])
+  @@index([reportId])
+  @@map("device_management_entries")
+}
+
+model PreventiveInspectionEntry {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  reportDeviceId String   @map("report_device_id")
+  parameterCode  String   @map("parameter_code") // OS | APP | CAMERA | LCD | NETWORK | CHARGE | MODULATION
+  status         String? // "O" | "N" | null (blank/unset) — mutually exclusive, never both
+  findingNote    String?  @map("finding_note")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, reportDeviceId, parameterCode])
+  @@index([reportId])
+  @@map("preventive_inspection_entries")
+}
+
+model CorrectiveMaintenanceEntry {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  reportDeviceId String?  @map("report_device_id") // nullable — row may be free-entry
+  entryDate      String?  @map("entry_date") // DD/MM/YYYY validated date string or null
+  aliasText      String?  @map("alias_text") // snapshot alias at entry time
+  locationText   String?  @map("location_text")
+  anomaly        String? // textarea
+  solution       String? // textarea
+  status         String? // raw STRING (enum TBD)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  report       Report        @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice? @relation(fields: [reportDeviceId], references: [id], onDelete: SetNull)
+
+  @@index([reportId])
+  @@map("corrective_maintenance_entries")
+}
+
+model ReportScheduleLink {
+  id          String   @id @default(cuid())
+  reportId    String   @unique @map("report_id")
+  url         String? // http/https only, validated; null = blank section
+  displayName String?  @map("display_name")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("report_schedule_links")
+}
+
+model ReportEvidence {
+  id             String   @id @default(cuid())
+  reportId       String   @map("report_id")
+  reportDeviceId String   @map("report_device_id")
+  evidenceType   String   @map("evidence_type") // BATTERY | WLAN | GSM
+  fileName       String   @map("file_name")
+  objectKey      String   @map("object_key")
+  mimeType       String   @map("mime_type")
+  fileSize       Int?     @map("file_size")
+  width          Int?
+  height         Int?
+  uploadedBy     String?  @map("uploaded_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@unique([reportId, reportDeviceId, evidenceType])
+  @@map("report_evidences")
+}
+
+// ── REPORT FILES — AGENTS §10/§11.4 versioning (DOCX → PDF) ─────────────
+model ReportFile {
+  id              String   @id @default(cuid())
+  reportId        String   @map("report_id")
+  fileType        String   @map("file_type") // DOCX / PDF — STRING (enum would be READY_WITH_CAVEATS but keep STRING safe)
+  fileName        String   @map("file_name")
+  objectKey       String   @map("object_key")
+  templateVersion String   @map("template_version") // hash of DOCX 6.76MB
+  fileSize        Int?     @map("file_size")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("report_files")
+}
+
+// ── AUTH N.1 — User for JWT (local accounts) ────────────────────────────
+enum UserRole {
+  ADMIN
+  PIC
+  VIEWER
+}
+
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique @map("username") // login name
+  email     String?  @unique @map("email")
+  passwordHash String @map("password_hash") // bcrypt/argon2 hash — never plaintext (N.1)
+  role      UserRole @default(VIEWER)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}

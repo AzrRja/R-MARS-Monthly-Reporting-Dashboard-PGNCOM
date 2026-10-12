@@ -1,0 +1,75 @@
+# R-MARS v1.0.0-rc.1 — production-like stack.
+# Usage: copy .env.prod.example to .env.prod, fill secrets, then
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Secrets are injected via environment only — never baked into images.
+name: rmars-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rmars_prod}
+      POSTGRES_USER: ${POSTGRES_USER:-rmars}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - rmars-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rmars}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rmars}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rmars_prod}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      GOTENBERG_URL: http://gotenberg:3000
+    ports:
+      - "${API_PORT:-3000}:3000"
+    # NOTE: generated files live in the container-local /app/generated (correct
+    # ownership via Dockerfile). Mounting a host/named volume here would make it
+    # root-owned and break writes as USER app. Production file persistence is
+    # handled by the S3-compatible FileStorage backend (see FILE_STORAGE_RELEASE_S.md).
+    # Uncomment only if the mount point is pre-chowned to uid:gid 1000:1000:
+    # volumes:
+    #   - rmars-generated:/app/generated
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?set NEXT_PUBLIC_API_URL}
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      PORT: 3001
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    restart: unless-stopped
+    command: ["gotenberg", "--api-timeout=60s"]
+    # Internal only — not published. Visual validation path only.
+
+volumes:
+  rmars-pgdata:
+  rmars-generated:

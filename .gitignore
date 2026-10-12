@@ -1,0 +1,46 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+build
+
+# Environment / secrets (never commit)
+.env
+.env.*
+!.env.example
+!.env.prod.example
+*.pem
+cookie.txt
+login.json
+
+# Logs
+*.log
+
+# Runtime / generated artifacts
+generated/
+temp/
+temp_docx/
+temp_docx_extract/
+chrome-profile/
+uat-shots/
+analysis-results.txt
+audit*.txt
+before-audit.txt
+check-output*.txt
+check_docx_output.txt
+jest-err.txt
+jest-out.txt
+test-full.txt
+test-output.txt
+tmp_j_inventory.json
+temp_docx_extract.zip
+temp_empty_report.pdf
+
+# Prisma scratch
+prisma/migrations/.tmp
+
+# Frontend build/cache (web has its own .gitignore too)
+web/node_modules/
+web/.next/
+web/out/
