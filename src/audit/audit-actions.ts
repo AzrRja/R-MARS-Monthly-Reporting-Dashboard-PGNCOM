@@ -34,7 +34,12 @@ export function actorFromRequest(req: any): AuthActor {
 }
 
 export function requestMeta(req: any): { ipAddress?: string; userAgent?: string } {
-  const ip = req?.ip ?? req?.headers?.['x-forwarded-for']?.toString().split(',')[0]?.trim();
+  // Client IP attribution. Express resolves `req.ip` using the configured
+  // `trust proxy` setting: with no trusted proxy it is the direct socket
+  // address. We never read X-Forwarded-For directly here, because that header
+  // is attacker-controlled and would allow audit-log IP spoofing.
+  const socketIp = req?.socket?.remoteAddress ?? req?.connection?.remoteAddress;
+  const ip = req?.ip ?? socketIp;
   const ua = req?.headers?.['user-agent'];
   return {
     ...(ip ? { ipAddress: String(ip).slice(0, 64) } : {}),
