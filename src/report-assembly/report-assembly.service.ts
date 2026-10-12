@@ -1,19 +1,11 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportDataContract } from './dto/report-data.dto';
+import { parseHmsSeconds, secondsToHms } from '../common/time.util';
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
   return `${fmt(start)} s.d. ${fmt(end)}`;
-}
-
-function parseHMS(raw: string | null): number | null {
-  if (!raw) return null;
-  const m = raw.match(/^(\d+):([0-5]\d):([0-5]\d)$/);
-  if (!m) return null;
-  const h = Number(m[1]), mm = Number(m[2]), ss = Number(m[3]);
-  if (mm >= 60 || ss >= 60) return null;
-  return h * 3600 + mm * 60 + ss;
 }
 
 @Injectable()
@@ -51,12 +43,7 @@ export class ReportAssemblyService {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
       return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
     };
-    const durToSeconds = (v: string | null | undefined): number | null => parseHMS(v ?? null);
-    const secsToHMS = (total: number): string => {
-      const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
-      const p = (n: number) => String(n).padStart(2, '0');
-      return `${p(h)}:${p(m)}:${p(s)}`;
-    };
+    const secsToHMS = secondsToHms;
 
     const metadata = {
       id: report.id,
@@ -115,7 +102,7 @@ export class ReportAssemblyService {
       const raw = e?.rawDuration ?? null;
       const canonicalSecs = typeof e?.durationSeconds === 'number' ? e.durationSeconds : null;
       const legacyMin = typeof e?.durationMinutes === 'number' ? e.durationMinutes : null;
-      const legacySecs = canonicalSecs != null ? canonicalSecs : (legacyMin != null ? legacyMin * 60 : parseHMS(raw));
+      const legacySecs = canonicalSecs != null ? canonicalSecs : (legacyMin != null ? legacyMin * 60 : parseHmsSeconds(raw));
       const displayHMS = canonicalSecs != null ? secsToHMS(canonicalSecs) : (legacyMin != null ? secsToHMS(legacyMin * 60) : raw);
       const effectiveSeconds = legacySecs;
       return {
@@ -276,5 +263,6 @@ export class ReportAssemblyService {
     } as ReportDataContract;
   }
 
-  parseHMS = parseHMS;
+  // Public alias preserved for backward compatibility (used by report-assembly.spec.ts).
+  parseHMS = parseHmsSeconds;
 }

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
 import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW } from './evidence.util';
+import { parseHmsSeconds, normalizeWholeSeconds } from '../common/time.util';
 
 type Meta = { ipAddress?: string; userAgent?: string };
 
@@ -28,26 +29,8 @@ function toDisplay(v: string | null | undefined): string | null {
 // T.7 A: canonical duration is TOTAL SECONDS (integer >= 0).
 // Accept HH:MM:SS string or total seconds number. Store both rawDuration (legacy) and durationSeconds.
 // rawDuration is kept for legacy display compatibility; durationSeconds is authoritative for sums.
-function parseHMS(v: string | null | undefined): number | null {
-  if (!v) return null;
-  const m = v.match(/^(\d+):([0-5]\d):([0-5]\d)$/);
-  if (!m) return null;
-  const h = Number(m[1]), mm = Number(m[2]), ss = Number(m[3]);
-  return h * 3600 + mm * 60 + ss;
-}
+// parseHmsSeconds / normalizeWholeSeconds live in ../common/time.util (shared with report-assembly).
 
-function normalizeSeconds(v: string | number | null | undefined): number | null {
-  if (v == null || v === '') return null;
-  if (typeof v === 'number') {
-    if (!Number.isInteger(v) || v < 0) return undefined as unknown as null;
-    return v;
-  }
-  if (typeof v !== 'string') return undefined as unknown as null;
-  if (!/^\d+$/.test(v.trim())) return undefined as unknown as null;
-  const n = Number(v.trim());
-  if (!Number.isSafeInteger(n) || n < 0) return undefined as unknown as null;
-  return n;
-}
 
 // T.7 §8: numeric MEASURE fields accept digits with optional decimals only.
 // Comparators travel in their own SELECT fields, never inside values.
@@ -125,18 +108,18 @@ export class ReportDataService {
     const hmsProvided = rawHms != null && rawHms !== '';
     let hmsSeconds: number | null = null;
     if (hmsProvided) {
-      hmsSeconds = parseHMS(rawHms);
+      hmsSeconds = parseHmsSeconds(rawHms);
       if (hmsSeconds === null) throw new BadRequestException({ code: 'INVALID_DURATION', message: 'duration must be HH:MM:SS' });
     }
     const rawSecondsIn = (dto as any).durationSeconds;
     const secondsProvided = rawSecondsIn !== undefined && rawSecondsIn !== null && rawSecondsIn !== '';
-    const seconds = normalizeSeconds(rawSecondsIn ?? null);
+    const seconds = normalizeWholeSeconds(rawSecondsIn ?? null);
     if (secondsProvided && seconds === undefined) throw new BadRequestException({ code: 'INVALID_DURATION_SECONDS', message: 'durationSeconds must be whole seconds >= 0' });
 
     // Handle legacy durationMinutes if provided and canonical seconds not yet supplied
     let legacySecsFromMin: number | null = null;
     if (dto.durationMinutes !== undefined && dto.durationMinutes !== null && dto.durationMinutes !== '') {
-      const minNorm = normalizeSeconds(dto.durationMinutes);
+      const minNorm = normalizeWholeSeconds(dto.durationMinutes);
       if (minNorm === undefined) throw new BadRequestException({ code: 'INVALID_DURATION_MINUTES', message: 'durationMinutes must be whole minutes >= 0' });
       if (minNorm !== null) legacySecsFromMin = minNorm * 60;
     }
