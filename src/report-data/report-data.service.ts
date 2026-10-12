@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
 import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW } from './evidence.util';
 import { parseHmsSeconds, normalizeWholeSeconds } from '../common/time.util';
+import { isoToDisplay as toDisplay } from '../common/date.util';
 
 type Meta = { ipAddress?: string; userAgent?: string };
 
@@ -18,12 +19,6 @@ function isDateString(v: string | null | undefined): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(v + 'T00:00:00Z');
   return !isNaN(d.getTime());
-}
-
-function toDisplay(v: string | null | undefined): string | null {
-  if (v == null || v === '') return null;
-  const [y, m, d] = v.split('-');
-  return `${d}/${m}/${y}`;
 }
 
 // T.7 A: canonical duration is TOTAL SECONDS (integer >= 0).

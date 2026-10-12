@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportDataContract } from './dto/report-data.dto';
 import { parseHmsSeconds, secondsToHms } from '../common/time.util';
+import { isoToDisplayOrRaw as fmtDate } from '../common/date.util';
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -37,11 +38,6 @@ export class ReportAssemblyService {
     const inspStatus = (deviceId: string, param: string): string | null => {
       const row = inspByDeviceParam.get(`${deviceId}:${param}`) as any;
       return row?.status ?? null;
-    };
-    const fmtDate = (v: string | null | undefined): string | null => {
-      if (!v) return null;
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-      return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
     };
     const secsToHMS = secondsToHms;
 
