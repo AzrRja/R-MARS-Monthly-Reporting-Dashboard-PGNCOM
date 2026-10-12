@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
 import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW } from './evidence.util';
+import { LocalFileStorage } from '../storage/file-storage';
 import { parseHmsSeconds, normalizeWholeSeconds } from '../common/time.util';
 import { isoToDisplay as toDisplay } from '../common/date.util';
 import {
@@ -31,7 +32,11 @@ function ensureReportScope(reportDevice: { reportId: string } | null, reportId: 
 
 @Injectable()
 export class ReportDataService {
-  constructor(private readonly prisma: PrismaService, private readonly audit?: AuditService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit?: AuditService,
+    private readonly storage: LocalFileStorage = new LocalFileStorage(),
+  ) {}
 
   private async record(section: string, reportId: string, actor?: AuthActor, meta?: Meta, extra?: Record<string, unknown>) {
     if (!actor) return;
@@ -211,9 +216,7 @@ export class ReportDataService {
     const safeBase = (file.originalname || 'evidence').split(/[/\\]/).pop()!.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'evidence';
     const ext = kind === 'png' ? 'png' : 'jpg';
     const key = `evidence/${reportId}/${reportDeviceId}/${t.toLowerCase()}-${Date.now()}-${safeBase}.${ext}`;
-    const { LocalFileStorage } = await import('../storage/file-storage');
-    const storage = new LocalFileStorage();
-    await storage.save(key, file.buffer);
+    await this.storage.save(key, file.buffer);
     // One active slot per (report, device, type): replace the existing row for
     // this slot only. Other types for the same device are untouched.
     const previous = await this.prisma.reportEvidence.findFirst({ where: { reportId, reportDeviceId, evidenceType: t } });
@@ -234,7 +237,7 @@ export class ReportDataService {
           },
         });
     if (previous && previous.objectKey !== key) {
-      try { await storage.delete(previous.objectKey); } catch { /* old bytes best-effort */ }
+      try { await this.storage.delete(previous.objectKey); } catch { /* old bytes best-effort */ }
     }
     if (actor) {
       await this.audit?.record({
@@ -251,8 +254,7 @@ export class ReportDataService {
   async deleteEvidence(reportId: string, evidenceId: string, actor?: AuthActor, meta?: Meta) {
     const existing = await this.prisma.reportEvidence.findUnique({ where: { id: evidenceId } });
     if (!existing || existing.reportId !== reportId) throw new ForbiddenException({ code: 'REPORT_SCOPE_MISMATCH', message: 'evidence does not belong to this report' });
-    const { LocalFileStorage } = await import('../storage/file-storage');
-    try { await new LocalFileStorage().delete(existing.objectKey); } catch { /* bytes best-effort */ }
+    try { await this.storage.delete(existing.objectKey); } catch { /* bytes best-effort */ }
     await this.prisma.reportEvidence.delete({ where: { id: evidenceId } });
     if (actor) {
       await this.audit?.record({
