@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 import { AUDIT_ACTIONS, AuditActionName } from './audit-actions';
 
 export type AuditRecordInput = {
@@ -25,6 +26,8 @@ function sanitizeMetadata(meta: Record<string, unknown> | undefined): string | n
   }
   return JSON.stringify(clean);
 }
+
+type UserContext = { role: string; allowedAreas?: string[] } | undefined;
 
 @Injectable()
 export class AuditService {
@@ -64,27 +67,138 @@ export class AuditService {
     });
   }
 
-  async list(query: { actorUserId?: string; action?: string; entityType?: string; entityId?: string; from?: string; to?: string; take?: number; skip?: number }) {
-    const where: any = {};
-    if (query.actorUserId) where.actorUserId = query.actorUserId;
-    if (query.action) where.action = query.action as any;
-    if (query.entityType) where.entityType = query.entityType;
-    if (query.entityId) where.entityId = query.entityId;
-    if (query.from || query.to) {
-      where.createdAt = {};
-      if (query.from) where.createdAt.gte = new Date(query.from);
-      if (query.to) where.createdAt.lte = new Date(query.to);
-    }
-    const take = Math.min(Math.max(query.take ?? 50, 1), 200);
-    const skip = Math.max(query.skip ?? 0, 0);
-    const [items, total] = await Promise.all([
-      (this.prisma as any).auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip }),
-      (this.prisma as any).auditLog.count({ where }),
-    ]);
-    return { items, total, take, skip };
+  private isAdmin(user: UserContext): boolean {
+    return user?.role === 'ADMIN';
   }
 
-  async findOne(id: string) {
-    return (this.prisma as any).auditLog.findUnique({ where: { id } });
+  private getAllowedAreas(user: UserContext): string[] {
+    if (!user || this.isAdmin(user)) return [];
+    return (user.allowedAreas ?? []).map(a => a.toUpperCase());
+  }
+
+  private async resolveEntityArea(entityType: string, entityId: string): Promise<string | null> {
+    try {
+      if (entityType === 'Report') {
+        const r = await (this.prisma as any).report.findUnique({ where: { id: entityId }, select: { area: true } });
+        return r?.area ?? null;
+      }
+      if (entityType === 'ImportLog' || entityType === 'ImportPreview') {
+        const il = await (this.prisma as any).importLog.findUnique({ where: { id: entityId }, select: { reportId: true } });
+        if (!il?.reportId) return null;
+        const r = await (this.prisma as any).report.findUnique({ where: { id: il.reportId }, select: { area: true } });
+        return r?.area ?? null;
+      }
+      if (entityType === 'ConflictRecord') {
+        const cr = await (this.prisma as any).conflictRecord.findUnique({ where: { id: entityId }, select: { importLogId: true } });
+        if (!cr?.importLogId) return null;
+        const il = await (this.prisma as any).importLog.findUnique({ where: { id: cr.importLogId }, select: { reportId: true } });
+        if (!il?.reportId) return null;
+        const r = await (this.prisma as any).report.findUnique({ where: { id: il.reportId }, select: { area: true } });
+        return r?.area ?? null;
+      }
+      if (entityType === 'ReportEvidence') {
+        const re = await (this.prisma as any).reportEvidence.findUnique({ where: { id: entityId }, select: { reportId: true } });
+        if (!re?.reportId) return null;
+        const r = await (this.prisma as any).report.findUnique({ where: { id: re.reportId }, select: { area: true } });
+        return r?.area ?? null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private buildFilterWhere(query: { actorUserId?: string; action?: string; entityType?: string; entityId?: string; from?: string; to?: string }): Prisma.Sql {
+    const conditions: Prisma.Sql[] = [Prisma.sql`1=1`];
+    if (query.actorUserId) conditions.push(Prisma.sql`al.actor_user_id = ${query.actorUserId}`);
+    if (query.action) conditions.push(Prisma.sql`al.action = ${query.action}`);
+    if (query.entityType) conditions.push(Prisma.sql`al.entity_type = ${query.entityType}`);
+    if (query.entityId) conditions.push(Prisma.sql`al.entity_id = ${query.entityId}`);
+    if (query.from) conditions.push(Prisma.sql`al.created_at >= ${new Date(query.from)}`);
+    if (query.to) conditions.push(Prisma.sql`al.created_at <= ${new Date(query.to)}`);
+    return Prisma.join(conditions, ' AND ');
+  }
+
+  private buildAreaFilterSql(allowedAreas: string[]): Prisma.Sql {
+    const areas = Prisma.join(allowedAreas.map(a => Prisma.sql`${a}`));
+    return Prisma.sql`
+      UPPER(COALESCE(
+        CASE WHEN al.entity_type = 'Report' THEN (SELECT r.area FROM reports r WHERE r.id = al.entity_id) END,
+        CASE WHEN al.entity_type IN ('ImportLog', 'ImportPreview') THEN (SELECT r2.area FROM import_logs il JOIN reports r2 ON r2.id = il.report_id WHERE il.id = al.entity_id) END,
+        CASE WHEN al.entity_type = 'ConflictRecord' THEN (SELECT r3.area FROM conflict_records cr JOIN import_logs il2 ON il2.id = cr.import_log_id JOIN reports r3 ON r3.id = il2.report_id WHERE cr.id = al.entity_id) END,
+        CASE WHEN al.entity_type = 'ReportEvidence' THEN (SELECT r4.area FROM report_evidences re JOIN reports r4 ON r4.id = re.report_id WHERE re.id = al.entity_id) END
+      )) IN (${areas})
+    `;
+  }
+
+  async list(query: { actorUserId?: string; action?: string; entityType?: string; entityId?: string; from?: string; to?: string; take?: number; skip?: number }, user?: UserContext) {
+    const baseWhere = this.buildFilterWhere(query);
+    const take = Math.min(Math.max(query.take ?? 50, 1), 200);
+    const skip = Math.max(query.skip ?? 0, 0);
+
+    if (this.isAdmin(user)) {
+      const [items, totalResult] = await Promise.all([
+        this.prisma.$queryRaw<any[]>`
+          SELECT al.id, al.actor_user_id AS "actorUserId", al.actor_role AS "actorRole",
+                 al.action, al.entity_type AS "entityType", al.entity_id AS "entityId",
+                 al.metadata, al.ip_address AS "ipAddress", al.user_agent AS "userAgent",
+                 al.created_at AS "createdAt"
+          FROM audit_logs al
+          WHERE ${baseWhere}
+          ORDER BY al.created_at DESC
+          LIMIT ${take} OFFSET ${skip}
+        `,
+        this.prisma.$queryRaw<any[]>`
+          SELECT COUNT(*)::int AS count
+          FROM audit_logs al
+          WHERE ${baseWhere}
+        `,
+      ]);
+      return { items, total: totalResult[0]?.count ?? 0, take, skip };
+    }
+
+    const allowed = this.getAllowedAreas(user);
+    if (allowed.length === 0) {
+      return { items: [], total: 0, take, skip };
+    }
+
+    const areaFilter = this.buildAreaFilterSql(allowed);
+
+    const [items, totalResult] = await Promise.all([
+      this.prisma.$queryRaw<any[]>`
+        SELECT al.id, al.actor_user_id AS "actorUserId", al.actor_role AS "actorRole",
+               al.action, al.entity_type AS "entityType", al.entity_id AS "entityId",
+               al.metadata, al.ip_address AS "ipAddress", al.user_agent AS "userAgent",
+               al.created_at AS "createdAt"
+        FROM audit_logs al
+        WHERE ${baseWhere} AND ${areaFilter}
+        ORDER BY al.created_at DESC
+        LIMIT ${take} OFFSET ${skip}
+      `,
+      this.prisma.$queryRaw<any[]>`
+        SELECT COUNT(*)::int AS count
+        FROM audit_logs al
+        WHERE ${baseWhere} AND ${areaFilter}
+      `,
+    ]);
+
+    return { items, total: totalResult[0]?.count ?? 0, take, skip };
+  }
+
+  async findOne(id: string, user?: UserContext) {
+    const record = await (this.prisma as any).auditLog.findUnique({ where: { id } });
+    if (!record) throw new NotFoundException('Audit log not found');
+
+    if (this.isAdmin(user)) return record;
+
+    const allowed = this.getAllowedAreas(user);
+    if (allowed.length === 0) throw new NotFoundException('Audit log not found');
+
+    const area = await this.resolveEntityArea(record.entityType, record.entityId);
+    if (!area || !allowed.includes(area.toUpperCase())) {
+      throw new NotFoundException('Audit log not found');
+    }
+
+    return record;
   }
 }

@@ -1,15 +1,17 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { AreaGuard } from '../devices/area.guard';
 import { actorFromRequest, requestMeta } from '../audit/audit-actions';
 import { THROTTLE_TTL } from '../common/throttle.config';
 import { ReportDataService } from './report-data.service';
 import { ScheduleEntryDto, CallDurationDto, DeviceManagementDto, InspectionDto, CorrectiveDto, ScheduleLinkDto } from './dto/section-data.dto';
 import { EVIDENCE_MAX_BYTES } from './evidence.util';
+import { PrismaService } from '../prisma/prisma.service';
 
 const evidenceUpload = () =>
   UseInterceptors(
@@ -30,21 +32,32 @@ function ctx(req: any) {
   return { actor: { userId: actor.userId, role: actor.role, username: actor.username }, meta: requestMeta(req) };
 }
 
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, AreaGuard)
 @Controller('reports/:reportId/sections')
 export class ReportDataController {
-  constructor(private readonly data: ReportDataService) {}
+  constructor(private readonly data: ReportDataService, private readonly prisma: PrismaService) {}
+
+  private async assertReportAreaAccess(reportId: string, user: { role: string; allowedAreas?: string[] }) {
+    if (user.role === 'ADMIN') return;
+    const report = await this.prisma.report.findUnique({ where: { id: reportId }, select: { area: true } });
+    if (!report) throw new ForbiddenException('Report not found');
+    if (!user.allowedAreas?.length || !user.allowedAreas.some(a => a.toUpperCase() === String(report.area || '').toUpperCase())) {
+      throw new ForbiddenException({ code: 'AREA_ACCESS_DENIED', message: 'No access to this report area' });
+    }
+  }
 
   @Get()
   @Roles('ADMIN', 'PIC', 'VIEWER')
-  all(@Param('reportId') reportId: string) {
+  async all(@Param('reportId') reportId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     return this.data.sectionData(reportId);
   }
 
   @Patch('2.1/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  schedule(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: ScheduleEntryDto, @Req() req: any) {
+  async schedule(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: ScheduleEntryDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertSchedule(reportId, reportDeviceId, dto, actor, meta);
   }
@@ -52,7 +65,8 @@ export class ReportDataController {
   @Patch('2.2/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  duration(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: CallDurationDto, @Req() req: any) {
+  async duration(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: CallDurationDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertCallDuration(reportId, reportDeviceId, dto, actor, meta);
   }
@@ -60,7 +74,8 @@ export class ReportDataController {
   @Patch('2.3/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  management(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: DeviceManagementDto, @Req() req: any) {
+  async management(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: DeviceManagementDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertDeviceManagement(reportId, reportDeviceId, { ...(dto as Record<string, string | null | undefined>) }, actor, meta);
   }
@@ -68,7 +83,8 @@ export class ReportDataController {
   @Patch('2.4/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  inspection(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: InspectionDto, @Req() req: any) {
+  async inspection(@Param('reportId') reportId: string, @Param('reportDeviceId') reportDeviceId: string, @Body() dto: InspectionDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertInspection(reportId, reportDeviceId, dto, actor, meta);
   }
@@ -76,14 +92,16 @@ export class ReportDataController {
   @Post('2.5')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  correctiveCreate(@Param('reportId') reportId: string, @Body() dto: CorrectiveDto, @Req() req: any) {
+  async correctiveCreate(@Param('reportId') reportId: string, @Body() dto: CorrectiveDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.createCorrective(reportId, dto, actor, meta);
   }
 
   @Delete('2.5/:entryId')
   @Roles('ADMIN', 'PIC')
-  correctiveDelete(@Param('reportId') reportId: string, @Param('entryId') entryId: string, @Req() req: any) {
+  async correctiveDelete(@Param('reportId') reportId: string, @Param('entryId') entryId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.deleteCorrective(reportId, entryId, actor, meta);
   }
@@ -91,7 +109,8 @@ export class ReportDataController {
   @Patch('2.6')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
-  scheduleLink(@Param('reportId') reportId: string, @Body() dto: ScheduleLinkDto, @Req() req: any) {
+  async scheduleLink(@Param('reportId') reportId: string, @Body() dto: ScheduleLinkDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertScheduleLink(reportId, dto, actor, meta);
   }
@@ -100,22 +119,29 @@ export class ReportDataController {
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 30, ttl: THROTTLE_TTL } })
   @evidenceUpload()
-  uploadEvidence(
+  async uploadEvidence(
     @Param('reportId') reportId: string,
     @Param('reportDeviceId') reportDeviceId: string,
-    @Body() body: { evidenceType: string },
+    @Body() body: { evidenceType: string; slotIndex?: string | number },
     @UploadedFile() file: Express.Multer.File,
     @Req() req: any,
   ) {
+    await this.assertReportAreaAccess(reportId, req.user);
     if (!file) throw new BadRequestException({ code: 'FILE_REJECTED', message: 'image file field "file" is required' });
     if (!body?.evidenceType) throw new BadRequestException({ code: 'INVALID_EVIDENCE_TYPE', message: 'evidenceType is required' });
+    const rawSlot = body.slotIndex;
+    const slotIndex = rawSlot === undefined || rawSlot === null || rawSlot === '' ? 0 : Number(rawSlot);
+    if (!Number.isInteger(slotIndex) || (slotIndex !== 0 && slotIndex !== 1)) {
+      throw new BadRequestException({ code: 'INVALID_SLOT_INDEX', message: 'slotIndex must be 0 or 1' });
+    }
     const { actor, meta } = ctx(req);
-    return this.data.uploadEvidence(reportId, reportDeviceId, body.evidenceType, file, actor, meta);
+    return this.data.uploadEvidence(reportId, reportDeviceId, body.evidenceType, slotIndex, file, actor, meta);
   }
 
   @Delete('2.7/evidence/:evidenceId')
   @Roles('ADMIN', 'PIC')
-  deleteEvidence(@Param('reportId') reportId: string, @Param('evidenceId') evidenceId: string, @Req() req: any) {
+  async deleteEvidence(@Param('reportId') reportId: string, @Param('evidenceId') evidenceId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.deleteEvidence(reportId, evidenceId, actor, meta);
   }

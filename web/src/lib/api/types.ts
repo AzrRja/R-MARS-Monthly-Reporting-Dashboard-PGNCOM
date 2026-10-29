@@ -32,6 +32,8 @@ export type ReportDevice = {
   snapshotAt: string;
 };
 
+export type DeviceCondition = "BELUM_DIPERIKSA" | "BAIK" | "KURANG_BAIK" | "MAINTENANCE" | "SEDANG_DIPERBAIKI";
+
 export type Device = {
   id: string;
   aliasRaw: string;
@@ -43,8 +45,22 @@ export type Device = {
   gsmNumber: string | null;
   imei1: string | null;
   imei2: string | null;
+  condition: DeviceCondition;
+  maintenanceNotes: string | null;
+  lastConditionUpdatedAt: string | null;
+  lastConditionUpdatedBy: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type DeviceConditionHistoryEntry = {
+  id: string;
+  deviceId: string;
+  previousCondition: DeviceCondition | null;
+  newCondition: DeviceCondition;
+  note: string | null;
+  changedBy: string;
+  changedAt: string;
 };
 
 export type ImportLog = {
@@ -98,7 +114,6 @@ export type ReportFile = {
   reportId: string;
   fileType: string;
   fileName: string;
-  objectKey: string;
   templateVersion: string;
   fileSize: number | null;
   createdAt: string;
@@ -108,7 +123,6 @@ export type PermitAttachment = {
   id: string;
   reportId: string;
   fileName: string;
-  objectKey: string;
   mimeType: string;
   fileSize: number | null;
   uploadedBy: string | null;

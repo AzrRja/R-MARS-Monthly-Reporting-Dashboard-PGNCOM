@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { reportsApi, type TemplateIdentity, type AreaOption } from "@/lib/api/reports";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { ErrorAlert } from "@/components/ui/ErrorAlert";
 
 const SEG_LABELS = ["Segmen 1", "Segmen 2", "Segmen 3", "Tahun"] as const;
 
@@ -46,9 +47,9 @@ export default function NewReportPage(){
     }catch(e:any){setErr(e.message);}finally{setLoading(false);}
   }
 
-  const inputCls="mt-1 w-full border rounded px-3 py-2 text-sm";
-  return <div className="max-w-xl space-y-4">
-    <h1 className="text-xl font-semibold">Create Report</h1>
+  const inputCls="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm transition-colors focus:border-blue-500 focus:outline-none";
+  return <div className="rp-animate-in max-w-xl space-y-6">
+    <h1 className="text-lg font-semibold tracking-tight text-slate-900">Create Report</h1>
     <Card><CardContent className="p-4">
       <form onSubmit={submit} className="space-y-3">
         <label className="block text-sm"><span className="text-slate-600">Judul Report</span>
@@ -76,12 +77,12 @@ export default function NewReportPage(){
           <span className="text-sm text-slate-600">Contract Number</span>
           <div className="mt-1 grid grid-cols-4 gap-2">
             {segments.map((s,i)=>(
-              <input key={i} aria-label={`Contract ${SEG_LABELS[i]}`} value={s} onChange={e=>{const next=[...segments]; next[i]=e.target.value; setSegments(next);}} className="border rounded px-2 py-2 text-sm font-mono" required />
+              <input key={i} aria-label={`Contract ${SEG_LABELS[i]}`} value={s} onChange={e=>{const next=[...segments]; next[i]=e.target.value; setSegments(next);}} className="rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-mono transition-colors focus:border-blue-500 focus:outline-none" required />
             ))}
           </div>
           <div className="mt-1 text-xs text-slate-500 font-mono">{contractNumber}</div>
         </div>
-        <div className="border rounded p-3 bg-slate-50 text-sm space-y-1" aria-label="Template identity (read-only)">
+        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm space-y-1" aria-label="Template identity (read-only)">
           <div className="font-medium">Template (read-only)</div>
           {tplErr && <div className="text-xs text-red-600">Could not load template metadata: {tplErr}</div>}
           {!template && !tplErr && <div className="text-xs text-slate-500">Loading template…</div>}
@@ -91,7 +92,7 @@ export default function NewReportPage(){
             <div className="text-xs font-mono text-slate-500">SHA-256 {template.shortHash}</div>
           </>}
         </div>
-        {err && <div role="alert" className="text-sm text-red-600">{err}</div>}
+        {err && <ErrorAlert message={err} />}
         <Button type="submit" disabled={loading || !contractValid || !periodValid || !template || areasLoading || areas.length===0}>{loading?"Creating…":"Create Report"}</Button>
       </form>
     </CardContent></Card>

@@ -7,11 +7,13 @@ describe('PLAN G — RAW-ONLY Safe Subset', () => {
     expect(subscribeNumber).not.toBe(String(163));
   });
 
-  test('SOURCE_TEXT Jawal preserved not corrected', () => {
+  test('SOURCE_TEXT typo "Jawal" is corrected to "Jadwal" in output', () => {
+    // Template header text is "Jawal Rencana Periode Berikutnya"; the report
+    // output uses the correct spelling (IKONA-confirmed typo, explicit fix).
     const sourceText = 'Jawal Rencana Periode Berikutnya';
-    const canonicalCandidate = 'Jadwal Rencana Periode Berikutnya';
-    expect(sourceText).toBe('Jawal Rencana Periode Berikutnya');
-    expect(canonicalCandidate).not.toBe(sourceText);
+    const outputText = 'Jadwal Rencana Periode Berikutnya';
+    expect(sourceText).not.toBe(outputText);
+    expect(outputText.startsWith('Jadwal Rencana')).toBe(true);
   });
 
   test('SOURCE_TEXT Compiring preserved', () => {

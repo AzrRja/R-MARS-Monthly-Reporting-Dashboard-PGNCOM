@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReportValidationService } from './report-validation.service';
@@ -8,6 +8,12 @@ import { ReportGeneratorService } from '../report-generator/report-generator.ser
 import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
 import { LocalFileStorage } from '../storage/file-storage';
+import {
+  GOTENBERG_TIMEOUT_MS,
+  GotenbergClient,
+  GotenbergConversionError,
+  GotenbergMergeError,
+} from './gotenberg.client';
 
 export type WorkflowFailureCode =
   | 'VALIDATION_FAILURE'
@@ -19,6 +25,7 @@ export type WorkflowFailureCode =
 @Injectable()
 export class ReportWorkflowService {
   private generating = new Map<string, Promise<any>>();
+  private readonly logger = new Logger('ReportWorkflow');
 
   constructor(
     private readonly prisma: PrismaService,
@@ -26,9 +33,11 @@ export class ReportWorkflowService {
     private readonly assemblyService: ReportAssemblyService,
     private readonly tpl: DocxTemplateService,
     private readonly generator: ReportGeneratorService,
+    private readonly gotenberg: GotenbergClient,
     private readonly audit?: AuditService,
     private readonly storage?: LocalFileStorage,
   ) {}
+
 
   private async recordAudit(action: 'REPORT_VALIDATED' | 'REPORT_GENERATED', entityId: string, metadata: Record<string, unknown>, actor?: AuthActor, reqMeta?: { ipAddress?: string; userAgent?: string }) {
     if (!actor) return;
@@ -103,7 +112,7 @@ export class ReportWorkflowService {
             reportId,
             status: 'GENERATED',
             reused: true,
-            reportFile: { id: exactMatch.id, fileName: exactMatch.fileName, objectKey: exactMatch.objectKey, fileType: exactMatch.fileType, templateVersion: exactMatch.templateVersion, fileSize: exactMatch.fileSize, createdAt: exactMatch.createdAt.toISOString() },
+            reportFile: { id: exactMatch.id, fileName: exactMatch.fileName, fileType: exactMatch.fileType, templateVersion: exactMatch.templateVersion, fileSize: exactMatch.fileSize, createdAt: exactMatch.createdAt.toISOString() },
             sourceHash: templateHash,
             generatedHash: null,
             validation,
@@ -113,7 +122,7 @@ export class ReportWorkflowService {
       } catch {}
     }
 
-    let result: { outPath: string; sourceHash: string; generatedHash: string; reportFileId: string | null; validation: any };
+    let result: { outPath: string; sourceHash: string; generatedHash: string; reportFileId: string | null; validation: any; reportVersion?: number; status?: string; generatedAt?: Date };
     try {
       result = await this.generator.generateReportDocx(reportId);
     } catch (e: any) {
@@ -129,48 +138,36 @@ export class ReportWorkflowService {
       throw new BadRequestException({ code: 'STRUCTURAL_VALIDATION_FAILURE', message: 'Structural/fidelity validation failed — ReportFile not persisted', validation: result.validation });
     }
 
-    const files = await this.prisma.reportFile.findMany({ where: { reportId }, orderBy: { createdAt: 'desc' } });
-    const latest = files[0];
-    const updated = await this.prisma.report.update({
-      where: { id: reportId },
-      data: { status: 'GENERATED' as any, generatedAt: new Date() },
-    });
-
     const reportFile = await this.prisma.reportFile.findUnique({ where: { id: result.reportFileId } });
 
-    await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: updated.reportVersion, templateHash: result.sourceHash, generatedHash: result.generatedHash, reportFileId: result.reportFileId, result: 'GENERATED' }, actor, reqMeta);
+    await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: result.reportVersion ?? report.reportVersion, templateHash: result.sourceHash, generatedHash: result.generatedHash, reportFileId: result.reportFileId, result: 'GENERATED' }, actor, reqMeta);
 
     return {
       reportId,
-      status: updated.status,
+      status: result.status ?? 'GENERATED',
       reused: false,
-      reportFile: reportFile ? { id: reportFile.id, fileName: reportFile.fileName, objectKey: reportFile.objectKey, fileType: reportFile.fileType, templateVersion: reportFile.templateVersion, fileSize: reportFile.fileSize, createdAt: reportFile.createdAt.toISOString() } : null,
+      reportFile: reportFile ? { id: reportFile.id, fileName: reportFile.fileName, fileType: reportFile.fileType, templateVersion: reportFile.templateVersion, fileSize: reportFile.fileSize, createdAt: reportFile.createdAt.toISOString() } : null,
       sourceHash: result.sourceHash,
       generatedHash: result.generatedHash,
       validation,
-      reportVersion: updated.reportVersion,
+      reportVersion: result.reportVersion ?? report.reportVersion,
     };
-  }
-
-  async listReports(query: { area?: string; status?: string; periodStart?: string; periodEnd?: string }) {
-    const where: any = {};
-    if (query.area) where.area = query.area;
-    if (query.status) where.status = query.status as any;
-    return this.prisma.report.findMany({ where, orderBy: { createdAt: 'desc' } });
-  }
-
-  async getReport(id: string) {
-    const report = await this.prisma.report.findUnique({ where: { id }, include: { reportDevices: false, permitAttachments: true, reportFiles: true, importLogs: false } });
-    if (!report) throw new BadRequestException('report not found');
-    return report;
   }
 
   async getFiles(reportId: string) {
     await this.ensureReport(reportId);
-    return this.prisma.reportFile.findMany({ where: { reportId }, orderBy: { createdAt: 'desc' } });
+    return this.prisma.reportFile.findMany({ where: { reportId }, orderBy: { createdAt: 'desc' }, select: { id: true, reportId: true, fileType: true, fileName: true, templateVersion: true, fileSize: true, createdAt: true } });
   }
 
   async getFile(reportId: string, fileId: string) {
+    await this.ensureReport(reportId);
+    const file = await this.prisma.reportFile.findFirst({ where: { id: fileId, reportId } });
+    if (!file) throw new BadRequestException('file not found');
+    const { objectKey: _, ...safe } = file;
+    return safe;
+  }
+
+  private async getFileInternal(reportId: string, fileId: string) {
     await this.ensureReport(reportId);
     const file = await this.prisma.reportFile.findFirst({ where: { id: fileId, reportId } });
     if (!file) throw new BadRequestException('file not found');
@@ -178,7 +175,7 @@ export class ReportWorkflowService {
   }
 
   async downloadFile(reportId: string, fileId: string): Promise<{ fileName: string; mimeType: string; buffer: Buffer }> {
-    const file = await this.getFile(reportId, fileId);
+    const file = await this.getFileInternal(reportId, fileId);
     try {
       const buffer = this.storage
         ? await this.storage.read(file.objectKey)
@@ -191,20 +188,67 @@ export class ReportWorkflowService {
 
   async downloadPdf(reportId: string, fileId: string): Promise<{ fileName: string; mimeType: string; buffer: Buffer }> {
     const { fileName, buffer } = await this.downloadFile(reportId, fileId);
-    const gotenbergUrl = (process.env.GOTENBERG_URL || 'http://localhost:3000').replace(/\/$/, '');
     const pdfName = fileName.replace(/\.docx$/i, '.pdf');
     try {
-      const form = new FormData();
-      form.append('files', new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), fileName);
-      const res = await fetch(`${gotenbergUrl}/forms/libreoffice/convert`, { method: 'POST', body: form });
-      if (!res.ok) throw new Error(`Gotenberg responded ${res.status}`);
-      return { fileName: pdfName, mimeType: 'application/pdf', buffer: Buffer.from(await res.arrayBuffer()) };
-    } catch (e: any) {
+      const converted = await this.gotenberg.convertDocxToPdf(buffer, fileName);
+      // R-01-7 Task D: PDF permits cannot live inside the DOCX, so they are
+      // appended to the converted PDF as extra pages.
+      const pdfPermits = await this.loadPdfPermits(reportId);
+      if (pdfPermits.length === 0) {
+        return { fileName: pdfName, mimeType: 'application/pdf', buffer: converted };
+      }
+      return { fileName: pdfName, mimeType: 'application/pdf', buffer: await this.gotenberg.mergePdfs(converted, pdfName, pdfPermits) };
+    } catch (e) {
+      if (e instanceof GotenbergMergeError) {
+        this.logger.warn(`PDF permit merge failed for fileId=${fileId} (${e.causeCode ?? e.kind})`);
+        throw new BadRequestException({
+          code: 'PERMIT_MERGE_FAILED',
+          message: 'PDF conversion succeeded but the permit letter could not be appended. Download DOCX or retry.',
+        });
+      }
+      if (e instanceof GotenbergConversionError) {
+        if (e.kind === 'upstream') {
+          // The upstream status is safe to log; the URL and body are not.
+          this.logger.warn(`PDF conversion: Gotenberg responded non-2xx (status=${e.status}) for fileId=${fileId}`);
+        } else if (e.kind === 'timeout') {
+          this.logger.warn(`PDF conversion: timed out after ${GOTENBERG_TIMEOUT_MS}ms for fileId=${fileId}`);
+        } else {
+          // Connection-level failure (DNS / ECONNREFUSED / TLS / socket). Log a
+          // short, sanitized reason only — never the URL, headers, or body.
+          this.logger.warn(`PDF conversion: connection failure for fileId=${fileId} (${e.causeCode ?? 'Error'})`);
+        }
+      }
       throw new BadRequestException({ code: 'PDF_CONVERSION_FAILED', message: 'PDF conversion failed: Gotenberg is unreachable. Check GOTENBERG_URL or download DOCX instead.' });
     }
   }
 
+
+  /** R-01-7 Task D: PDF permits (scanned permit letters) for a report, oldest first. */
+  private async loadPdfPermits(reportId: string): Promise<{ fileName: string; bytes: Buffer }[]> {
+    let recs: any[] = [];
+    try {
+      recs = await (this.prisma as any).permitAttachment.findMany({
+        where: { reportId },
+        orderBy: { createdAt: 'asc' },
+      });
+    } catch {
+      return [];
+    }
+    const { detectPermitKind } = await import('../attachments/permit.util');
+    const out: { fileName: string; bytes: Buffer }[] = [];
+    for (const rec of recs) {
+      try {
+        const bytes = this.storage
+          ? await this.storage.read(rec.objectKey)
+          : await (await import('fs')).promises.readFile(rec.objectKey);
+        if (detectPermitKind(bytes) === 'pdf') out.push({ fileName: rec.fileName || 'permit.pdf', bytes });
+      } catch { /* missing bytes = skip this permit */ }
+    }
+    return out;
+  }
+
   private async ensureReport(reportId: string) {
+
     const report = await this.prisma.report.findUnique({ where: { id: reportId } });
     if (!report) throw new BadRequestException('report not found');
     return report;

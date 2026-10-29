@@ -9,8 +9,11 @@ export type JwtPayload = { sub: string; username: string; role: string; iat?: nu
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private readonly prisma: PrismaService) {
     const secret = process.env.JWT_SECRET;
-    if (!secret || secret === 'change-me-in-production-use-strong-secret') {
-      if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET must be set in production');
+    if (!secret) {
+      throw new Error('JWT_SECRET environment variable is required');
+    }
+    if (secret === 'change-me-in-production-use-strong-secret' || secret === 'dev-jwt-secret-not-for-production-please-set-JWT_SECRET') {
+      throw new Error('JWT_SECRET must be set to a strong, non-placeholder value');
     }
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
@@ -18,7 +21,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         ExtractJwt.fromAuthHeaderAsBearerToken(),
       ]),
       ignoreExpiration: false,
-      secretOrKey: secret || 'dev-jwt-secret-not-for-production-please-set-JWT_SECRET',
+      secretOrKey: secret,
     });
   }
 

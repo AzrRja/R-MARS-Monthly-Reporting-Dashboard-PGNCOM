@@ -79,7 +79,7 @@ async function run() {
   console.log('  Done.\n');
 
   console.log('Step 3: Snapshot report...');
-  await reportsService.snapshotReport(report.id);
+  await reportsService.snapshotReportInternal(report.id);
   console.log('  Done.\n');
 
   console.log('Step 4: Generate report (NO Section 2.1-2.7 data)...');

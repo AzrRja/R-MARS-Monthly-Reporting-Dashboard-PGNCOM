@@ -3,9 +3,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { importsApi, auditApi } from "@/lib/api/imports";
 import { authApi } from "@/lib/api/auth";
-import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { SkeletonRows } from "@/components/ui/Skeleton";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ErrorAlert } from "@/components/ui/ErrorAlert";
+import { StatusNotice } from "@/components/ui/StatusNotice";
 import type { ConflictRecord, AuditLog } from "@/lib/api/types";
 
 type Row = ConflictRecord & { sourceName: string; importId: string };
@@ -74,14 +78,14 @@ export default function ConflictsPage(){
 
   const canResolve = role === "ADMIN" || role === "PIC";
 
-  if(loading) return <div className="p-6 text-sm text-slate-500">Loading conflicts…</div>;
-  if(error) return <div role="alert" className="p-6 text-sm text-red-600">Failed to load: {error}</div>;
-  if(rows.length===0) return <div className="space-y-4"><h1 className="text-xl font-semibold">Conflicts</h1><Card><CardContent className="p-6 text-sm text-slate-500">No conflicts. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain TBD.</CardContent></Card></div>;
-  return <div className="space-y-4"><h1 className="text-xl font-semibold">Conflicts</h1>
+  if(loading) return <div className="space-y-6"><span className="sr-only">Loading conflicts…</span><PageHeader title="Conflicts" /><Card><CardContent className="p-4"><SkeletonRows rows={5} /></CardContent></Card></div>;
+  if(error) return <div className="space-y-6"><PageHeader title="Conflicts" /><ErrorAlert message={`Failed to load: ${error}`} /></div>;
+  if(rows.length===0) return <div className="space-y-6"><PageHeader title="Conflicts" /><Card><CardContent className="p-6 text-sm text-slate-500">No conflicts. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain TBD.</CardContent></Card></div>;
+  return <div className="rp-animate-in space-y-6"><PageHeader title="Conflicts" />
     <p className="text-xs text-slate-500">Explicit resolution only. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain blocked — not auto-corrected. Historical report snapshots will not be modified.</p>
-    {notice && <div role="status" className="text-sm text-slate-700 bg-slate-50 border rounded p-2">{notice}</div>}
-    <Card><CardContent className="p-0"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="px-4 py-2">Code</th><th>Field</th><th>Type</th><th>Existing</th><th>Incoming</th><th>Status</th><th>Resolved</th><th>Actions</th></tr></thead><tbody>{rows.map((r)=>(
-      <tr key={r.id} className="border-t">
+    {notice && <StatusNotice message={notice} />}
+    <Card><CardContent className="p-0"><div className="rp-scroll overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500"><th className="px-4 py-2">Code</th><th>Field</th><th>Type</th><th>Existing</th><th>Incoming</th><th>Status</th><th>Resolved</th><th>Actions</th></tr></thead><tbody>{rows.map((r)=>(
+      <tr key={r.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
         <td className="px-4 py-2 font-mono">{codeOf(r.fieldName)}</td>
         <td className="px-4 py-2">{r.fieldName}</td>
         <td className="px-2"><Badge status={conflictType(r.fieldName)} /></td>
@@ -91,7 +95,7 @@ export default function ConflictsPage(){
         <td className="text-xs text-slate-500">{r.resolvedBy ? `${r.resolvedBy} • ${r.resolvedAt ? new Date(r.resolvedAt).toLocaleString() : ""}` : (auditByConflict[r.id]?.[0] ? `${auditByConflict[r.id][0].actorUserId} • ${new Date(auditByConflict[r.id][0].createdAt).toLocaleString()}` : "-")}</td>
         <td className="px-4 py-2">
           {r.resolution === "UNRESOLVED" && canResolve ? (
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               <Button size="sm" variant="outline" disabled={resolving===r.id} onClick={()=>resolve(r,"KEEP_EXISTING")} aria-label={`Keep existing for ${r.id}`}>Keep</Button>
               <Button size="sm" disabled={resolving===r.id} onClick={()=>resolve(r,"ACCEPT_SOURCE")} aria-label={`Accept source for ${r.id}`}>Accept source</Button>
               <Button size="sm" variant="outline" disabled={resolving===r.id} onClick={()=>resolve(r,"MARK_AS_REVIEWED")} aria-label={`Mark reviewed for ${r.id}`}>Reviewed</Button>

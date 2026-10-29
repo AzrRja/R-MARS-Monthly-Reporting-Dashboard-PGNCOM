@@ -9,6 +9,7 @@ import { CreateImportLogDto, AddConflictDto, ResolveConflictDto } from './dto/im
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { AreaGuard } from '../devices/area.guard';
 import { MAX_CSV_BYTES } from './device-csv';
 import { THROTTLE_IMPORT_LIMIT, THROTTLE_TTL } from '../common/throttle.config';
 import { actorFromRequest, requestMeta, CONFLICT_RESOLUTIONS, ConflictResolutionName } from '../audit/audit-actions';
@@ -28,7 +29,7 @@ const deviceUpload = () =>
     }),
   );
 
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, AreaGuard)
 @Controller('imports')
 export class ImportsController {
   constructor(private readonly svc: ImportsService, private readonly devices: DeviceImportService, private readonly resolutions: ConflictResolutionService) {}
@@ -52,9 +53,9 @@ export class ImportsController {
     return this.devices.importDevices(file, importId, { userId: actor.userId, role: actor.role, username: actor.username }, requestMeta(req));
   }
 
-  @Get() @Roles('ADMIN', 'PIC') findAll() { return this.svc.findAll(); }
-  @Get(':id') @Roles('ADMIN', 'PIC') findOne(@Param('id') id: string) { return this.svc.findOne(id); }
-  @Get(':id/conflicts') @Roles('ADMIN', 'PIC') conflicts(@Param('id') id: string) { return this.devices.getConflicts(id); }
+  @Get() @Roles('ADMIN', 'PIC') findAll(@Req() req: any) { return this.svc.findAll(req.user); }
+  @Get(':id') @Roles('ADMIN', 'PIC') findOne(@Param('id') id: string, @Req() req: any) { return this.svc.findOne(id, req.user); }
+  @Get(':id/conflicts') @Roles('ADMIN', 'PIC') conflicts(@Param('id') id: string, @Req() req: any) { return this.devices.getConflicts(id, req.user); }
   @Post(':id/conflicts') @Roles('ADMIN') addConflict(@Param('id') id: string, @Body() dto: AddConflictDto) { return this.svc.addConflict(id, dto); }
   @Post(':id/conflicts/:cid/resolve')
   @Roles('ADMIN', 'PIC')
@@ -68,9 +69,9 @@ export class ImportsController {
       throw new BadRequestException({ code: 'RESOLUTION_INVALID', message: 'resolution must be KEEP_EXISTING, ACCEPT_SOURCE, or MARK_AS_REVIEWED' });
     }
     const actor = actorFromRequest(req);
-    return this.resolutions.resolve({ importId: id, conflictId: cid, resolution, actor: { userId: actor.userId, role: actor.role, username: actor.username }, ...requestMeta(req) });
+    return this.resolutions.resolve({ importId: id, conflictId: cid, resolution, actor: { userId: actor.userId, role: actor.role, username: actor.username }, allowedAreas: req.user.allowedAreas, ...requestMeta(req) });
   }
-  @Post('conflicts/:cid/resolve') @Roles('ADMIN', 'PIC') resolveLegacy(@Param('cid') cid: string, @Body() dto: ResolveConflictDto, @Req() req: any) {
+  @Post('conflicts/:cid/resolve') @Roles('ADMIN') resolveLegacy(@Param('cid') cid: string, @Body() dto: ResolveConflictDto, @Req() req: any) {
     if (dto.decidedBy !== undefined && typeof dto.decidedBy === 'string') {
       throw new BadRequestException({ code: 'ACTOR_SPOOFING_BLOCKED', message: 'actor identity comes from auth context, not request body' });
     }
@@ -79,6 +80,6 @@ export class ImportsController {
       throw new BadRequestException({ code: 'RESOLUTION_INVALID', message: 'resolution must be KEEP_EXISTING, ACCEPT_SOURCE, or MARK_AS_REVIEWED' });
     }
     const actor = actorFromRequest(req);
-    return this.resolutions.resolve({ importId: null, conflictId: cid, resolution, actor: { userId: actor.userId, role: actor.role, username: actor.username }, ...requestMeta(req) });
+    return this.resolutions.resolve({ importId: null, conflictId: cid, resolution, actor: { userId: actor.userId, role: actor.role, username: actor.username }, allowedAreas: req.user.allowedAreas, ...requestMeta(req) });
   }
 }

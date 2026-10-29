@@ -28,9 +28,10 @@ export const sectionApi = {
     apiFetch<unknown>(`${base(reportId)}/2.5/${entryId}`, { method: "DELETE" }),
   scheduleLink: (reportId: string, dto: { url?: string | null; displayName?: string | null }) =>
     apiFetch<unknown>(`${base(reportId)}/2.6`, { method: "PATCH", body: JSON.stringify(dto) }),
-  uploadEvidence: async (reportId: string, reportDeviceId: string, evidenceType: string, file: File) => {
+  uploadEvidence: async (reportId: string, reportDeviceId: string, evidenceType: string, file: File, slotIndex: number = 0) => {
     const form = new FormData();
     form.append("evidenceType", evidenceType);
+    form.append("slotIndex", String(slotIndex === 1 ? 1 : 0));
     form.append("file", file);
     const res = await fetch(`${API_BASE.replace(/\/$/, "")}${base(reportId)}/2.7/${reportDeviceId}/evidence`, {
       method: "POST", body: form, credentials: "include", cache: "no-store",

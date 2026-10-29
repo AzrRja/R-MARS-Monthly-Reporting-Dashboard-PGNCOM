@@ -5,12 +5,14 @@ import { reportsApi } from "@/lib/api/reports";
 import { authApi, roleCan } from "@/lib/api/auth";
 import { sectionApi, type SectionBundle } from "@/lib/api/section-data";
 import { Section21Editor, Section22Editor, Section23Editor, Section24Editor, Section25Editor, Section26Editor, Section27Editor } from "@/components/report/SectionEditors";
+import { PermitAttachmentPanel } from "@/components/report/PermitAttachment";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { ErrorAlert } from "@/components/ui/ErrorAlert";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import type { ValidateReportResponse, ReportFile } from "@/lib/api/types";
-
-function StatusBadge({s}:{s:string}){ return <Badge status={s} />; }
 
 export default function ReportDetailPage(){
   const params=useParams<{id:string}>();
@@ -51,11 +53,13 @@ export default function ReportDetailPage(){
   useEffect(()=>{ load(); },[id]);
 
   async function doValidate(){
+    setConfirmValidate(false);
     setValidating(true); setGenError(null);
     try{ const v=await reportsApi.validate(id); setValidation(v);}catch(e:any){ setGenError(e.message);}finally{ setValidating(false);}
   }
   async function doGenerate(){
     if(generating) return;
+    setConfirmGenerate(false);
     setGenerating(true); setGenError(null);
     try{
       const r=await reportsApi.generate(id);
@@ -68,7 +72,11 @@ export default function ReportDetailPage(){
     }finally{ setGenerating(false);}
   }
   const [snapshotting,setSnapshotting]=useState(false);
+  const [confirmSnapshot,setConfirmSnapshot]=useState(false);
+  const [confirmValidate,setConfirmValidate]=useState(false);
+  const [confirmGenerate,setConfirmGenerate]=useState(false);
   async function doSnapshot(){
+    setConfirmSnapshot(false);
     setSnapshotting(true); setGenError(null);
     try{ await reportsApi.snapshot(id); await load(); }
     catch(e:any){ setGenError(e.message); }
@@ -88,8 +96,8 @@ export default function ReportDetailPage(){
     return downloadBlob(reportsApi.downloadPdf(id, fileId), fileName.replace(/\.docx$/i, ".pdf"));
   }
 
-  if(loading) return <div className="p-6 text-sm text-slate-500">Loading report…</div>;
-  if(error) return <div role="alert" className="p-6 text-sm text-red-600">Failed to load: {error}</div>;
+  if(loading) return <div className="space-y-6"><span className="sr-only">Loading report…</span><div className="h-8 w-56 rp-skeleton" /><div className="h-40 w-full rp-skeleton" /></div>;
+  if(error) return <div className="space-y-6"><ErrorAlert message={`Failed to load: ${error}`} /></div>;
   if(!report) return <div className="p-6 text-sm text-slate-500">Report not found.</div>;
 
   const periodLabel=`${report.periodStart.slice(0,10)} s.d. ${report.periodEnd.slice(0,10)}`;
@@ -99,18 +107,23 @@ export default function ReportDetailPage(){
   const canValidate = canValidateAct;
   const snapshotCount = report.reportDevices?.length ?? assembly?.devicesSnapshot?.length ?? 0;
 
-  return <div className="space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h1 className="text-xl font-semibold">{report.title ?? "Monthly Report Region 1"}</h1><p className="text-sm text-slate-600">Area {report.area} • {periodLabel}</p><div className="mt-2"><Badge status={report.status} /></div></div>
-      <div className="flex gap-2">
-        {canAct && <Button variant="outline" onClick={doSnapshot} disabled={snapshotting} aria-label="Create snapshot">{snapshotting?"Snapshotting…":"Snapshot"}</Button>}
-        {canValidate && <Button variant="outline" onClick={doValidate} disabled={validating} aria-label="Validate report">{validating?"Validating…":"Validate"}</Button>}
-        {canAct && <Button onClick={doGenerate} disabled={generating||!canGenerate} aria-label="Generate DOCX">{generating?"Generating report…":"Generate"}</Button>}
-      </div>
-    </div>
-    {genError && <div role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded p-3">{genError}</div>}
+  return <div className="rp-animate-in space-y-6">
+    <PageHeader
+      title={report.title ?? "Monthly Report Region 1"}
+      description={`Area ${report.area} • ${periodLabel}`}
+      breadcrumbs={[{ label: "Reports", href: "/reports" }, { label: report.title ?? "Monthly Report Region 1" }]}
+      actions={
+        <div className="flex flex-wrap gap-2">
+          {canAct && <Button variant="outline" onClick={()=>setConfirmSnapshot(true)} disabled={snapshotting} aria-label="Create snapshot">{snapshotting?"Snapshotting…":"Snapshot"}</Button>}
+          {canValidate && <Button variant="outline" onClick={()=>setConfirmValidate(true)} disabled={validating} aria-label="Validate report">{validating?"Validating…":"Validate"}</Button>}
+          {canAct && <Button onClick={()=>setConfirmGenerate(true)} disabled={generating||!canGenerate} aria-label="Generate DOCX">{generating?"Generating report…":"Generate"}</Button>}
+        </div>
+      }
+    />
+    <div><Badge status={report.status} /></div>
+    {genError && <ErrorAlert message={genError} />}
 
-    <Card><CardHeader><h2 className="font-medium">Report Information</h2></CardHeader><CardContent className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
+    <Card><CardHeader><h2 className="text-sm font-semibold text-slate-900">Report Information</h2></CardHeader><CardContent className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
       <div><div className="text-xs text-slate-500">Region</div>{report.region}</div>
       <div><div className="text-xs text-slate-500">Area</div>{report.area}</div>
       <div><div className="text-xs text-slate-500">Period</div>{periodLabel}</div>
@@ -122,14 +135,14 @@ export default function ReportDetailPage(){
       <div><div className="text-xs text-slate-500">Generated</div>{report.generatedAt? new Date(report.generatedAt).toLocaleDateString(): "-"}</div>
     </CardContent></Card>
 
-    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="font-medium">Validation</h2>{canValidate && <Button size="sm" variant="outline" onClick={doValidate} disabled={validating}>Validate Report</Button>}</CardHeader>
+    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="text-sm font-semibold text-slate-900">Validation</h2>{canValidate && <Button size="sm" variant="outline" onClick={()=>setConfirmValidate(true)} disabled={validating}>Validate Report</Button>}</CardHeader>
       <CardContent>
         {!validation? <p className="text-sm text-slate-500">{canValidate ? "Click Validate to check sections 2.1–2.7. 2.3 is BLOCKED_WITH_RAW (expected)." : "Validation requires ADMIN or PIC role."}</p> :
         <div className="space-y-3">
           <div className="flex items-center gap-2 text-sm">Validation {validation.passed? <span className="text-emerald-600">completed — {validation.checks.filter(c=>c.status==="PASS").length} checks passed</span> : <span className="text-red-600">failed — {validation.overallStatus}</span>} <Badge status={validation.overallStatus} /></div>
           <div className="grid gap-2">
             {validation.sections.map(s=>(
-              <details key={s.section} className="border rounded p-3 bg-white">
+              <details key={s.section} className="rounded-md border border-slate-200 bg-white p-3">
                 <summary className="flex items-center justify-between cursor-pointer"><span className="text-sm font-medium">2.{s.section} — {s.section}</span><Badge status={s.status} /></summary>
                 <div className="mt-2 text-xs space-y-1">
                   {s.blockers.length>0 && <div><span className="font-medium">Blockers:</span> {s.blockers.join(", ")}</div>}
@@ -155,21 +168,23 @@ export default function ReportDetailPage(){
       </div>
     )}
 
-    <Card><CardHeader><h2 className="font-medium">Report Snapshot</h2><p className="text-xs text-slate-500">Historical snapshot — not current master devices. {snapshotCount} devices.</p></CardHeader>
+    <PermitAttachmentPanel reportId={id} canManage={role === undefined || role === "ADMIN"} />
+
+    <Card><CardHeader><h2 className="text-sm font-semibold text-slate-900">Report Snapshot</h2><p className="text-xs text-slate-500">Historical snapshot — not current master devices. {snapshotCount} devices.</p></CardHeader>
       <CardContent>
         {!assembly? <p className="text-sm text-slate-500">Snapshot not loaded.</p> :
-        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-2">Alias</th><th>Subscribe</th><th>Serial</th><th>Radio</th></tr></thead><tbody>{(assembly.devicesSnapshot||[]).slice(0,13).map((d:any)=>(<tr key={d.reportDeviceId} className="border-t"><td className="py-1">{d.aliasRaw}</td><td className="font-mono">{d.subscribeNumber}</td><td className="font-mono">{d.serialNumber}</td><td>{d.radioType}</td></tr>))}</tbody></table></div>}
+        <div className="rp-scroll overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500"><th className="py-2">Alias</th><th>Subscribe</th><th>Serial</th><th>Radio</th></tr></thead><tbody>{(assembly.devicesSnapshot||[]).slice(0,13).map((d:any)=>(<tr key={d.reportDeviceId} className="border-t"><td className="py-1">{d.aliasRaw}</td><td className="font-mono">{d.subscribeNumber}</td><td className="font-mono">{d.serialNumber}</td><td>{d.radioType}</td></tr>))}</tbody></table></div>}
         <p className="mt-2 text-xs text-slate-500">This is SNAPSHOT DATA — mutations to master devices do not alter this report.</p>
       </CardContent>
     </Card>
 
-    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="font-medium">Generated File</h2></CardHeader>
+    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="text-sm font-semibold text-slate-900">Generated File</h2></CardHeader>
       <CardContent>
         {files.length===0? <p className="text-sm text-slate-500">No generated files yet. Click Generate.</p> :
         <div className="space-y-2">{files.map(f=>(
-          <div key={f.id} className="flex items-center justify-between border rounded p-3 text-sm">
-            <div><div className="font-medium">{f.fileName}</div><div className="text-xs text-slate-500">v{report.reportVersion} • {f.fileSize? `${(f.fileSize/1024).toFixed(0)} KB` : ""} • {new Date(f.createdAt).toLocaleDateString()} • hash {f.templateVersion.slice(0,8)}</div></div>
-            <div className="flex gap-2">
+          <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 text-sm">
+            <div className="min-w-0"><div className="font-medium">{f.fileName}</div><div className="text-xs text-slate-500">v{report.reportVersion} • {f.fileSize? `${(f.fileSize/1024).toFixed(0)} KB` : ""} • {new Date(f.createdAt).toLocaleDateString()} • hash {f.templateVersion.slice(0,8)}</div></div>
+            <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={()=>download(f.id, f.fileName)} aria-label={`Download ${f.fileName}`}>Download DOCX</Button>
               <Button size="sm" variant="outline" onClick={()=>downloadPdf(f.id, f.fileName)} aria-label={`Download PDF ${f.fileName}`}>Download PDF</Button>
             </div>
@@ -177,5 +192,31 @@ export default function ReportDetailPage(){
         ))}</div>}
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      open={confirmSnapshot}
+      title="Konfirmasi Snapshot"
+      message="Membuat snapshot baru akan menghapus semua data section yang sudah diisi (2.1–2.7). Data master device terkini akan di-snapshot ulang. Lanjutkan?"
+      confirmLabel="Ya, buat snapshot"
+      variant="destructive"
+      onConfirm={doSnapshot}
+      onCancel={()=>setConfirmSnapshot(false)}
+    />
+    <ConfirmDialog
+      open={confirmValidate}
+      title="Konfirmasi Validasi"
+      message="Validasi akan memeriksa kelengkapan semua section (2.1–2.7). Pastikan data sudah terisi dengan benar."
+      confirmLabel="Validasi"
+      onConfirm={doValidate}
+      onCancel={()=>setConfirmValidate(false)}
+    />
+    <ConfirmDialog
+      open={confirmGenerate}
+      title="Konfirmasi Generate Report"
+      message="Generate akan membuat file DOCX berdasarkan data saat ini. Pastikan semua section sudah lengkap dan validasi sudah dilakukan."
+      confirmLabel="Generate"
+      onConfirm={doGenerate}
+      onCancel={()=>setConfirmGenerate(false)}
+    />
   </div>;
 }

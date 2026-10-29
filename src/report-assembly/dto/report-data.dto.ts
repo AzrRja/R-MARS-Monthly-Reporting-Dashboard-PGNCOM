@@ -102,11 +102,14 @@ export type EvidenceRow = {
   batteryRef: string | null;
   wlanRef: string | null;
   gsmRef: string | null;
+  batteryRefs: (string | null)[];
+  wlanRefs: (string | null)[];
+  gsmRefs: (string | null)[];
 };
 
 export type ExternalReferences = {
   sharepoint: { url: string | null; displayName: string | null; sourceType: string; externalGuid: string | null };
-  permit: { id: string; fileName: string; objectKey: string; mimeType: string } | null;
+  permit: { id: string; fileName: string; mimeType: string } | null;
 };
 
 export type ReportDataContract = {

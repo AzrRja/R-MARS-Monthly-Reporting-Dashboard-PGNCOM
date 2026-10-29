@@ -1,8 +1,8 @@
-// @ts-nocheck
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import PizZip from 'pizzip';
 import { DOMParser } from '@xmldom/xmldom';
+import type { Document, Element } from '@xmldom/xmldom';
 
 const TEMPLATE_PATH = 'C:/R-MARS/new template/MONTHLY REPORT Template.docx';
 const GENERATED_PATH = 'C:/R-MARS/generated/R-MARS_REGION-I_LAMPUNG_21-Agu-2026_20-Sep-2026_v2.docx';
@@ -34,8 +34,8 @@ describe('Plan J — DOCX Template Fidelity', () => {
     const genZip = new PizZip(fs.readFileSync(GENERATED_PATH));
     tplDocXml = loadDocXml(tplZip);
     genDocXml = loadDocXml(genZip);
-    tplDoc = new DOMParser().parseFromString(tplDocXml, 'text/xml') as unknown as Document;
-    genDoc = new DOMParser().parseFromString(genDocXml, 'text/xml') as unknown as Document;
+    tplDoc = new DOMParser().parseFromString(tplDocXml, 'text/xml');
+    genDoc = new DOMParser().parseFromString(genDocXml, 'text/xml');
   });
 
   it('generated DOCX exists', () => {
@@ -173,12 +173,12 @@ describe('Plan J — DOCX Template Fidelity', () => {
     const { DocxTemplateService } = require('../src/report-generator/docx-template.service');
     const svc = new DocxTemplateService();
     const doc = new DOMParser().parseFromString('<w:tr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:sdt><w:sdtPr><w:placeholder/></w:sdtPr><w:sdtContent><w:tc><w:p><w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t>Click or tap</w:t></w:r></w:p></w:tc></w:sdtContent></w:sdt></w:tr>', 'text/xml');
-    const tr = doc.documentElement;
-    const sdt = tr.firstChild as Element;
+    const tr = doc.documentElement!;
+    const sdt = tr.firstChild! as Element;
     svc.setCellText(sdt, '300.2');
 
     // SDT should be replaced by tc under tr
-    const tc = tr.firstChild as Element;
+    const tc = tr.firstChild! as Element;
     expect(tc.nodeName).toBe('w:tc');
     const rPr = tc.getElementsByTagName('w:rPr')[0];
     expect(rPr).toBeDefined();

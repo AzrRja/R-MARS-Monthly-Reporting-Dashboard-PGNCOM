@@ -201,10 +201,14 @@ export class ReportDataService {
     return row;
   }
 
-  async uploadEvidence(reportId: string, reportDeviceId: string, evidenceType: string, file: Express.Multer.File, actor?: AuthActor, meta?: Meta) {
+  async uploadEvidence(reportId: string, reportDeviceId: string, evidenceType: string, slotIndex: number, file: Express.Multer.File, actor?: AuthActor, meta?: Meta) {
     await this.reportDevice(reportId, reportDeviceId);
     const t = (evidenceType || '').toUpperCase();
     if (!['BATTERY', 'WLAN', 'GSM'].includes(t)) throw new BadRequestException({ code: 'INVALID_EVIDENCE_TYPE', message: 'evidenceType must be BATTERY, WLAN, or GSM' });
+    // R-01-3: at most two images per category, identified by slot 0 or 1.
+    if (slotIndex !== 0 && slotIndex !== 1) {
+      throw new BadRequestException({ code: 'INVALID_SLOT_INDEX', message: 'slotIndex must be 0 or 1' });
+    }
     if (!file?.buffer || file.size === 0) throw new BadRequestException({ code: 'FILE_REJECTED', message: 'image file is required' });
     if (file.size > EVIDENCE_MAX_BYTES) throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'image max 5MB' });
     if (!(EVIDENCE_MIME_ALLOW as readonly string[]).includes(file.mimetype)) {
@@ -215,27 +219,55 @@ export class ReportDataService {
     const dims = imageDimensions(file.buffer, kind);
     const safeBase = (file.originalname || 'evidence').split(/[/\\]/).pop()!.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'evidence';
     const ext = kind === 'png' ? 'png' : 'jpg';
-    const key = `evidence/${reportId}/${reportDeviceId}/${t.toLowerCase()}-${Date.now()}-${safeBase}.${ext}`;
+    const key = `evidence/${reportId}/${reportDeviceId}/${t.toLowerCase()}-s${slotIndex}-${Date.now()}-${safeBase}.${ext}`;
     await this.storage.save(key, file.buffer);
-    // One active slot per (report, device, type): replace the existing row for
-    // this slot only. Other types for the same device are untouched.
-    const previous = await this.prisma.reportEvidence.findFirst({ where: { reportId, reportDeviceId, evidenceType: t } });
-    const row = previous
-      ? await this.prisma.reportEvidence.update({
-          where: { id: previous.id },
-          data: {
-            fileName: safeBase, objectKey: key,
-            mimeType: kind === 'png' ? 'image/png' : 'image/jpeg', fileSize: file.buffer.length,
-            width: dims?.width ?? null, height: dims?.height ?? null, uploadedBy: actor?.userId ?? null,
-          },
-        })
-      : await this.prisma.reportEvidence.create({
-          data: {
-            reportId, reportDeviceId, evidenceType: t, fileName: safeBase, objectKey: key,
-            mimeType: kind === 'png' ? 'image/png' : 'image/jpeg', fileSize: file.buffer.length,
-            width: dims?.width ?? null, height: dims?.height ?? null, uploadedBy: actor?.userId ?? null,
-          },
+
+    // One row per (report, device, type, slot). The 4-column unique index is the
+    // concurrency backstop: concurrent uploads to the SAME slot cannot both insert
+    // (one wins, the other updates or is rejected) — no count-then-insert race.
+    const previous = await this.prisma.reportEvidence.findUnique({
+      where: { reportId_reportDeviceId_evidenceType_slotIndex: { reportId, reportDeviceId, evidenceType: t, slotIndex } },
+    });
+    const data = {
+      fileName: safeBase, objectKey: key,
+      mimeType: kind === 'png' ? 'image/png' : 'image/jpeg', fileSize: file.buffer.length,
+      width: dims?.width ?? null, height: dims?.height ?? null, uploadedBy: actor?.userId ?? null,
+    };
+    let row;
+    if (previous) {
+      row = await this.prisma.reportEvidence.update({ where: { id: previous.id }, data });
+    } else {
+      try {
+        row = await this.prisma.reportEvidence.create({
+          data: { reportId, reportDeviceId, evidenceType: t, slotIndex, ...data },
         });
+      } catch (e: any) {
+        // P2002 = unique violation. A concurrent request inserted this exact slot
+        // first. Re-read and update that row instead of creating a duplicate, so
+        // the category never exceeds two rows and the request still succeeds.
+        if (e?.code === 'P2002') {
+          const raced = await this.prisma.reportEvidence.findUnique({
+            where: { reportId_reportDeviceId_evidenceType_slotIndex: { reportId, reportDeviceId, evidenceType: t, slotIndex } },
+          });
+          if (!raced) throw e;
+          row = await this.prisma.reportEvidence.update({ where: { id: raced.id }, data });
+          // The concurrent winner's old bytes are now superseded — remove them.
+          if (raced.objectKey && raced.objectKey !== key) {
+            try { await this.storage.delete(raced.objectKey); } catch { /* superseded bytes best-effort */ }
+          }
+          if (actor) {
+            await this.audit?.record({
+              actorUserId: actor.userId, actorRole: actor.role,
+              action: 'REPORT_EVIDENCE_REPLACED', entityType: 'ReportEvidence', entityId: row.id,
+              metadata: { reportId, reportDeviceId, evidenceType: t, slotIndex, fileSize: file.buffer.length, replaced: true },
+              ipAddress: meta?.ipAddress, userAgent: meta?.userAgent,
+            });
+          }
+          return { id: row.id, evidenceType: t, slotIndex, fileName: row.fileName, replaced: true };
+        }
+        throw e;
+      }
+    }
     if (previous && previous.objectKey !== key) {
       try { await this.storage.delete(previous.objectKey); } catch { /* old bytes best-effort */ }
     }
@@ -244,11 +276,11 @@ export class ReportDataService {
         actorUserId: actor.userId, actorRole: actor.role,
         action: previous ? 'REPORT_EVIDENCE_REPLACED' : 'REPORT_EVIDENCE_UPLOADED',
         entityType: 'ReportEvidence', entityId: row.id,
-        metadata: { reportId, reportDeviceId, evidenceType: t, fileSize: file.buffer.length, replaced: !!previous },
+        metadata: { reportId, reportDeviceId, evidenceType: t, slotIndex, fileSize: file.buffer.length, replaced: !!previous },
         ipAddress: meta?.ipAddress, userAgent: meta?.userAgent,
       });
     }
-    return { ...row, replaced: !!previous };
+    return { id: row.id, evidenceType: t, slotIndex, fileName: row.fileName, replaced: !!previous };
   }
 
   async deleteEvidence(reportId: string, evidenceId: string, actor?: AuthActor, meta?: Meta) {
@@ -275,7 +307,10 @@ export class ReportDataService {
       this.prisma.preventiveInspectionEntry.findMany({ where: { reportId } }),
       this.prisma.correctiveMaintenanceEntry.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }),
       this.prisma.reportScheduleLink.findUnique({ where: { reportId } }),
-      this.prisma.reportEvidence.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.reportEvidence.findMany({
+        where: { reportId }, orderBy: { createdAt: 'asc' },
+        select: { id: true, reportDeviceId: true, evidenceType: true, slotIndex: true, fileName: true },
+      }),
     ]);
     const withDisplay = (r: any) => ({
       ...r,

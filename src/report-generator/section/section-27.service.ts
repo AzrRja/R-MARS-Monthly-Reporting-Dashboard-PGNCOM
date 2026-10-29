@@ -1,9 +1,20 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
+import PizZip from 'pizzip';
 import { DocxTemplateService } from '../docx-template.service';
 import { detectImageKind, imageDimensions } from '../../report-data/evidence.util';
 
-export type S27Evidence = { aliasRaw: string; battery: Buffer | null; wlan: Buffer | null; gsm: Buffer | null };
+export type S27Device = {
+  aliasRaw: string;
+};
+
+export type S27Evidence = {
+  aliasRaw: string;
+  // R-01-3: up to two images per category, indexed by slot 0/1 (null = empty).
+  battery: (Buffer | null)[];
+  wlan: (Buffer | null)[];
+  gsm: (Buffer | null)[];
+};
 
 function relTarget(relsXml: string, rId: string): string | null {
   const re = new RegExp('Id="' + rId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*Target="([^"]+)"');
@@ -23,7 +34,7 @@ const MAX_IMAGE_HEIGHT_EMU = Math.round(2.0 * 914400);
 @Injectable()
 export class Section27Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, reportDevices: any[], evidences?: S27Evidence[], zip?: any) {
+  inject(doc: Document, reportDevices: S27Device[], evidences?: S27Evidence[], zip?: PizZip) {
     const t7 = this.tpl.findTableBySignature(doc, 5, 14);
     if (!t7) throw new Error('T7 Section 2.7 not found');
 
@@ -60,11 +71,18 @@ export class Section27Service {
       // ({GAMBAR ...} -> "") while the cell (widths/borders/geometry) is preserved.
       // T7 evidence cells contain no w:drawing anchors (text tokens only), so clearing
       // text cannot shift table geometry.
-      const slots: [number, Buffer | null][] = [[2, ev?.battery ?? null], [3, ev?.wlan ?? null], [4, ev?.gsm ?? null]];
-      for (const [ci, bytes] of slots) {
+      // R-01-3: each category may hold up to two images (slot 0 and slot 1), stacked
+      // vertically inside the same cell.
+      const slots: [number, (Buffer | null)[]][] = [
+        [2, ev?.battery ?? [null, null]],
+        [3, ev?.wlan ?? [null, null]],
+        [4, ev?.gsm ?? [null, null]],
+      ];
+      for (const [ci, byteList] of slots) {
         const cell = cells[ci];
         if (!cell) continue;
-        if (!bytes) {
+        const imgs = (byteList || []).filter((b): b is Buffer => !!b);
+        if (imgs.length === 0) {
           this.tpl.setCellText(cell, '');
           continue;
         }
@@ -75,9 +93,12 @@ export class Section27Service {
         if (blips.length > 0) {
           // FALLBACK: template (or a future template) provides floating anchors.
           // Replace the media bytes behind the existing anchor; geometry untouched.
+          // With two images we map them onto the first two anchors of matching kind.
           const relsXml = this.readRels(zip);
           if (!relsXml) continue;
+          let applied = 0;
           for (const blip of blips) {
+            if (applied >= imgs.length) break;
             const rId = blip.getAttribute('r:embed');
             if (!rId) continue;
             const target = relTarget(relsXml, rId);
@@ -86,26 +107,37 @@ export class Section27Service {
             const existing = zip.file(partPath);
             if (!existing) continue;
             const isPngPart = /\.png$/i.test(partPath);
-            const looksPng = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50;
+            const looksPng = imgs[applied].length > 8 && imgs[applied][0] === 0x89 && imgs[applied][1] === 0x50;
             if (isPngPart !== looksPng) continue;
-            zip.file(partPath, bytes);
+            zip.file(partPath, imgs[applied]);
+            applied++;
           }
           continue;
         }
         // NO ANCHOR: official template T7 evidence cells hold only text tokens
         // ({GAMBAR ...}). Add an image part + relationship and insert an inline
         // drawing, then clear the token. Cell geometry/borders preserved.
-        const relId = this.addImagePart(zip, bytes, ci);
-        if (!relId) continue;
-        // Clear the token first (keeps w:tcPr/w:p first-paragraph structure), then
-        // append the drawing run into that same paragraph so no stray empty runs
-        // remain and the cell stays a valid single-paragraph w:tc.
+        // Clear the token first (keeps w:tcPr/w:p first-paragraph structure).
         this.tpl.setCellText(cell, '');
         const tc = this.tpl.findDeepTc(cell);
         const hostP = tc?.getElementsByTagName('w:p')[0] as Element | undefined;
-        const run = this.buildImageRun(el.ownerDocument!, relId, bytes, ci);
-        if (run && hostP) hostP.appendChild(run);
-        else if (run && tc) tc.appendChild(run);
+        // Per-image height budget: with 2 images in one cell, halve the cap so
+        // the stack still fits a reasonable row height (aspect ratio preserved).
+        const maxH = imgs.length > 1 ? Math.round(MAX_IMAGE_HEIGHT_EMU / 2) : MAX_IMAGE_HEIGHT_EMU;
+        for (let k = 0; k < imgs.length; k++) {
+          const relId = this.addImagePart(zip, imgs[k], ci);
+          if (!relId) continue;
+          const run = this.buildImageRun(el.ownerDocument!, relId, imgs[k], ci, maxH);
+          if (run && hostP) hostP.appendChild(run);
+          else if (run && tc) tc.appendChild(run);
+          // Separate stacked images with a line break for a stable vertical layout.
+          if (k < imgs.length - 1 && hostP) {
+            const brRun = el.ownerDocument!.createElement('w:r');
+            const br = el.ownerDocument!.createElement('w:br');
+            brRun.appendChild(br);
+            hostP.appendChild(brRun);
+          }
+        }
       }
     }
     // T.7.1 no-silent-loss: rendered aliases must equal the snapshot exactly.
@@ -113,18 +145,18 @@ export class Section27Service {
     this.tpl.verifyRenderedDevices(t7, 1, 0, reportDevices.map(d => d.aliasRaw), '2.7');
   }
 
-  private readRels(zip: any): string | null {
+  private readRels(zip: PizZip): string | null {
     const relsFile = zip.file('word/_rels/document.xml.rels');
     if (!relsFile) return null;
     return relsFile.asText();
   }
 
-  private writeRels(zip: any, relsXml: string) {
+  private writeRels(zip: PizZip, relsXml: string) {
     zip.file('word/_rels/document.xml.rels', relsXml);
   }
 
   /** Next free numeric media filename in word/media/ (imageN.ext). */
-  private nextMediaName(zip: any, ext: string): string {
+  private nextMediaName(zip: PizZip, ext: string): string {
     let max = 0;
     for (const key of Object.keys(zip.files)) {
       const m = /^word\/media\/image(\d+)\./i.exec(key);
@@ -146,7 +178,7 @@ export class Section27Service {
    * Add image bytes as a new media part and register an image relationship.
    * Returns the new rId, or null when the bytes are not a supported image.
    */
-  private addImagePart(zip: any, bytes: Buffer, slotIndex: number): string | null {
+  private addImagePart(zip: PizZip, bytes: Buffer, slotIndex: number): string | null {
     const kind = detectImageKind(bytes);
     if (!kind) return null;
     const ext = kind === 'png' ? 'png' : 'jpeg';
@@ -166,9 +198,10 @@ export class Section27Service {
   /**
    * Build a <w:r> carrying an inline DrawingML image anchored to rId.
    * Unsized/unknown images fall back to a 4:3 box. Aspect ratio preserved;
-   * image never exceeds the available cell width.
+   * image never exceeds the available cell width. `maxHeightEmu` caps height
+   * (halved when two images share one cell so the stack still fits).
    */
-  private buildImageRun(doc: Document, rId: string, bytes: Buffer, slotIndex: number): Element | null {
+  private buildImageRun(doc: Document, rId: string, bytes: Buffer, slotIndex: number, maxHeightEmu: number = MAX_IMAGE_HEIGHT_EMU): Element | null {
     const kind = detectImageKind(bytes);
     const dims = kind ? imageDimensions(bytes, kind) : null;
     const availTwips = (T7_SLOT_TWIPS[slotIndex] ?? 2000) - CELL_MARGIN_TWIPS;
@@ -178,8 +211,8 @@ export class Section27Service {
     if (dims && dims.width > 0 && dims.height > 0) {
       const ratio = dims.height / dims.width;
       h = Math.round(w * ratio);
-      if (h > MAX_IMAGE_HEIGHT_EMU) {
-        h = MAX_IMAGE_HEIGHT_EMU;
+      if (h > maxHeightEmu) {
+        h = maxHeightEmu;
         w = Math.round(h / ratio);
       }
     }

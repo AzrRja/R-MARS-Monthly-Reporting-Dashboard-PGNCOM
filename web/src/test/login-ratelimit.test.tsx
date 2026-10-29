@@ -1,6 +1,22 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+});
 
 vi.mock("next/navigation", () => ({
   useParams: vi.fn(() => ({ id: "r1" })),
@@ -41,13 +57,13 @@ describe("Login rate-limit UX", () => {
     const countdown = await screen.findByTestId("rate-limit-countdown", undefined, { timeout: 4000 });
     expect(countdown.textContent).toContain("2");
 
-    const btn = screen.getByRole("button") as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: /sign in|tunggu/i }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(btn.textContent).toMatch(/Tunggu/);
 
     await waitFor(() => expect(screen.queryByTestId("rate-limit-countdown")).not.toBeInTheDocument(), { timeout: 8000 });
 
-    const btnAfter = screen.getByRole("button") as HTMLButtonElement;
+    const btnAfter = screen.getByRole("button", { name: /sign in|tunggu/i }) as HTMLButtonElement;
     expect(btnAfter.disabled).toBe(false);
     expect(btnAfter.textContent).toMatch(/Sign in/);
   }, 15000);
@@ -58,7 +74,7 @@ describe("Login rate-limit UX", () => {
     await submitLogin();
 
     await screen.findByTestId("rate-limit-countdown", undefined, { timeout: 4000 });
-    const btn = screen.getByRole("button") as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: /sign in|tunggu/i }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
   }, 10000);
 
@@ -77,7 +93,7 @@ describe("Login rate-limit UX", () => {
     expect(alert.textContent).toContain("401");
     expect(alert.textContent).toContain("Invalid credentials");
     expect(screen.queryByTestId("rate-limit-countdown")).not.toBeInTheDocument();
-    const btn = screen.getByRole("button") as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: /sign in|tunggu/i }) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
   }, 10000);
 });

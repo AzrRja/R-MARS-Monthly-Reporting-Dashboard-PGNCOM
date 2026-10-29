@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -18,8 +18,31 @@ export class ImportsService {
       failed: data.failed ?? 0,
     }});
   }
-  findAll() { return this.prisma.importLog.findMany({ include: { conflictRecords: true }, orderBy: { createdAt: 'desc' } }); }
-  findOne(id: string) { return this.prisma.importLog.findUnique({ where: { id }, include: { conflictRecords: true } }); }
+  findAll(user?: { role: string; allowedAreas?: string[] }) {
+    if (user && user.role !== 'ADMIN') {
+      const areas = user.allowedAreas ?? [];
+      if (areas.length === 0) return Promise.resolve([]);
+      return this.prisma.importLog.findMany({
+        where: { report: { area: { in: areas, mode: 'insensitive' } } },
+        include: { conflictRecords: true },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+    return this.prisma.importLog.findMany({ include: { conflictRecords: true }, orderBy: { createdAt: 'desc' } });
+  }
+  async findOne(id: string, user?: { role: string; allowedAreas?: string[] }) {
+    const log = await this.prisma.importLog.findUnique({ where: { id }, include: { conflictRecords: true, report: { select: { area: true } } } });
+    if (!log) throw new NotFoundException('Import log not found');
+    if (user && user.role !== 'ADMIN') {
+      const areas = user.allowedAreas ?? [];
+      const reportArea = log.report?.area;
+      if (!reportArea || !areas.some(a => a.toUpperCase() === reportArea.toUpperCase())) {
+        throw new NotFoundException('Import log not found');
+      }
+    }
+    const { report: _, ...rest } = log as any;
+    return rest;
+  }
   addConflict(importLogId: string, data: { fieldName: string; sourceValue: string; existingValue?: string | null; sourceName?: string | null; normalizedMatch?: string | null; }) {
     return this.prisma.conflictRecord.create({ data: { importLogId, fieldName: data.fieldName, sourceValue: data.sourceValue, existingValue: data.existingValue ?? null, sourceName: data.sourceName ?? null, normalizedMatch: data.normalizedMatch ?? null } });
   }

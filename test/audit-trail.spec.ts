@@ -9,6 +9,7 @@ import { AuditService } from '../src/audit/audit.service';
 import { MemoryPreviewStore } from '../src/audit/preview-store';
 import { actorFromRequest } from '../src/audit/audit-actions';
 import { ReportWorkflowService } from '../src/reports/report-workflow.service';
+import { GotenbergClient } from '../src/reports/gotenberg.client';
 
 const HEADER = 'Lokasi,Alias,Tipe Radio POC,Serial Number (SN),Subscribe Number,GSM Number,IMEI 1,IMEI 2';
 const ACTOR = { userId: 'u-admin-1', role: 'ADMIN', username: 'admin' };
@@ -358,8 +359,34 @@ describe('PLAN P — Audit trail + conflict resolution (20 cases)', () => {
     expect(rep).toContain('REPORT_ARCHIVED');
     const prisma = fakePrisma(makeStore());
     const validation = { validateReport: async () => ({ reportId: 'r1', passed: true, overallStatus: 'READY', checks: [{ id: 'x', status: 'PASS', message: 'ok' }], validatedAt: new Date().toISOString() }) } as any;
-    const workflow = new ReportWorkflowService(prisma, validation, {} as any, {} as any, {} as any, new AuditService(prisma));
+    const workflow = new ReportWorkflowService(prisma, validation, {} as any, {} as any, {} as any, new GotenbergClient(), new AuditService(prisma));
     const res = await workflow.validateReport('r1', ACTOR);
     expect(res.passed).toBe(true);
+  });
+
+  test('21. PIC cannot ACCEPT_SOURCE conflict for device outside assigned areas', async () => {
+    const existing = [{
+      id: 'd0', aliasRaw: '(REG 1) MDN_OMM', aliasNormalized: '(REG 1) MDN_OMM', location: 'Medan',
+      radioType: 'PNC460 UL', serialNumber: 'SNX1', subscribeNumber: '0000163',
+      gsmNumber: '08110000001', imei1: '864793069120363', imei2: '864793069120371',
+    }];
+    const store = makeStore(existing, [{ id: 'rd1', reportId: 'r1', subscribeNumberRaw: '0000163', locationRaw: 'Medan' }]);
+    const prisma = fakePrisma(store);
+    (prisma as any).report.findUnique = async ({ where }: any) => ({ id: where.id, status: 'DRAFT', reportVersion: 1, area: 'MEDAN' });
+    const medanCsv = `${HEADER}\n${row('Medan Kota', '(REG 1) MDN_OMM', 'PNC460 UL', 'SNX1', '0000163', '08110000001', '864793069120363', '864793069120371')}`;
+    await new DeviceImportService(prisma, new AuditService(prisma), new MemoryPreviewStore()).importDevices(multerFile('c.csv', medanCsv), undefined, ACTOR);
+    const conflict = store.conflicts.find((c) => c.fieldName === 'MASTER_DATA_CONFLICT:LOCATION_CHANGED');
+    expect(conflict).toBeDefined();
+    const picActor = { userId: 'u-pic-lamp', role: 'PIC', username: 'pic_lampung' };
+    const resolver = new ConflictResolutionService(prisma, new AuditService(prisma));
+    await expect(resolver.resolve({
+      importId: conflict.importLogId,
+      conflictId: conflict.id,
+      resolution: 'ACCEPT_SOURCE',
+      actor: picActor,
+      allowedAreas: ['LAMPUNG'],
+    })).rejects.toThrow(/AREA_ACCESS_DENIED|cannot resolve conflict/);
+    expect(store.devices.find((d) => d.subscribeNumber === '0000163').location).toBe('Medan');
+    expect(store.conflicts.find((c) => c.id === conflict.id).resolution).toBe('UNRESOLVED');
   });
 });

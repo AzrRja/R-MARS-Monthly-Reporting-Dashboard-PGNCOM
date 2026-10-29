@@ -366,8 +366,18 @@ export class DeviceImportService {
     return rec;
   }
 
-  async getConflicts(id: string) {
-    await this.getImport(id);
+  async getConflicts(id: string, user?: { role: string; allowedAreas?: string[] }) {
+    const imp = await this.getImport(id);
+    if (user && user.role !== 'ADMIN') {
+      const areas = user.allowedAreas ?? [];
+      if (areas.length === 0) return [];
+      if (imp.reportId) {
+        const report = await this.prisma.report.findUnique({ where: { id: imp.reportId }, select: { area: true } });
+        if (!report || !areas.some(a => a.toUpperCase() === report.area.toUpperCase())) return [];
+      } else {
+        return [];
+      }
+    }
     return this.prisma.conflictRecord.findMany({ where: { importLogId: id }, orderBy: { createdAt: 'asc' } });
   }
 }

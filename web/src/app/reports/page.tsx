@@ -1,46 +1,155 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
 import { reportsApi } from "@/lib/api/reports";
 import { authApi, roleCan } from "@/lib/api/auth";
-import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { SkeletonRows } from "@/components/ui/Skeleton";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import type { Report } from "@/lib/api/types";
 
-export default function ReportsPage(){
+export default function ReportsPage() {
   const router = useRouter();
-  const [reports,setReports]=useState<Report[]>([]);
-  const [loading,setLoading]=useState(true);
-  const [error,setError]=useState<string|null>(null);
-  const [area,setArea]=useState("");
-  const [status,setStatus]=useState("");
-  const [role,setRole]=useState<string|undefined>("ADMIN");
-  useEffect(()=>{
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [area, setArea] = useState("");
+  const [status, setStatus] = useState("");
+  const [role, setRole] = useState<string | undefined>("ADMIN");
+  const [areas, setAreas] = useState<{ code: string; name: string }[]>([]);
+
+  useEffect(() => {
     authApi.me()
-      .then(u=>setRole(u.role))
-      .catch((e:any)=>{
+      .then((u) => setRole(u.role))
+      .catch((e: any) => {
         if (e?.message?.includes("401") || e?.message?.includes("Unauthorized")) {
           router.push("/login");
         }
       });
-  },[router]);
-  useEffect(()=>{(async()=>{try{setLoading(true);const r=await reportsApi.list();setReports(r);}catch(e:any){setError(e.message);}finally{setLoading(false);}})();},[]);
-  if(loading) return <div className="p-6 text-sm text-slate-500">Loading reports…</div>;
-  if(error) return <div role="alert" className="p-6 text-sm text-red-600">Failed to load: {error}</div>;
-  const filtered=reports.filter(r=> (!area||r.area===area) && (!status||r.status===status));
+    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3100"}/areas`, { credentials: "include" })
+      .then(r => r.json())
+      .then(data => setAreas(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [router]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        setLoading(true);
+        const r = await reportsApi.list();
+        setReports(r);
+      } catch (e: any) {
+        setError(e.message);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return reports.filter(
+      (r) =>
+        (!area || r.area === area) &&
+        (!status || r.status === status) &&
+        (!q ||
+          r.region.toLowerCase().includes(q) ||
+          r.area.toLowerCase().includes(q) ||
+          r.periodStart.slice(0, 10).includes(q)),
+    );
+  }, [reports, area, status, search]);
+
+  if (loading)
+    return (
+      <div className="space-y-6">
+        <span className="sr-only">Loading reports…</span>
+        <PageHeader title="Monthly Reports" />
+        <Card><CardContent className="p-4"><SkeletonRows rows={6} /></CardContent></Card>
+      </div>
+    );
+
+  if (error) return <div className="space-y-6"><PageHeader title="Monthly Reports" /><ErrorAlert message={`Failed to load: ${error}`} /></div>;
+
   const canCreate = role === undefined || role === "ADMIN";
-  return <div className="space-y-4">
-    <div className="flex items-center justify-between"><h1 className="text-xl font-semibold">Monthly Reports</h1>{canCreate && <Link href="/reports/new"><Button>+ Create Report</Button></Link>}</div>
-    <div className="flex gap-2">
-      <select value={area} onChange={e=>setArea(e.target.value)} className="border rounded px-2 py-1 text-sm" aria-label="Filter area"><option value="">All Areas</option><option>LAMPUNG</option><option>MEDAN</option><option>BATAM</option></select>
-      <select value={status} onChange={e=>setStatus(e.target.value)} className="border rounded px-2 py-1 text-sm" aria-label="Filter status"><option value="">All Status</option><option>DRAFT</option><option>REVIEW</option><option>GENERATED</option><option>ARCHIVED</option></select>
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Monthly Reports" actions={canCreate && (
+        <Link href="/reports/new"><Button>+ Create Report</Button></Link>
+      )} />
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="relative w-full sm:w-64">
+          <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            aria-label="Search reports"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search reports…"
+            className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-sm transition-colors focus:border-blue-500 focus:outline-none"
+          />
+        </div>
+        <select
+          value={area}
+          onChange={(e) => setArea(e.target.value)}
+          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm transition-colors focus:border-blue-500 focus:outline-none"
+          aria-label="Filter area"
+        >
+          <option value="">All Areas</option>
+          {areas.map(a => <option key={a.code} value={a.code}>{a.name || a.code}</option>)}
+        </select>
+        <select
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm transition-colors focus:border-blue-500 focus:outline-none"
+          aria-label="Filter status"
+        >
+          <option value="">All Status</option>
+          <option>DRAFT</option>
+          <option>REVIEW</option>
+          <option>GENERATED</option>
+          <option>ARCHIVED</option>
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <Card><CardContent className="p-6 text-sm text-slate-500">No reports match filter.</CardContent></Card>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            <div className="rp-scroll overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <th className="px-4 py-2">Period</th><th>Region</th><th>Area</th><th>Status</th><th>Version</th><th>Generated</th><th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((r) => (
+                    <tr key={r.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
+                      <td className="px-4 py-2 tabular-nums">{r.periodStart.slice(0, 10)} → {r.periodEnd.slice(0, 10)}</td>
+                      <td>{r.region}</td><td>{r.area}</td>
+                      <td><Badge status={r.status} /></td>
+                      <td className="tabular-nums">v{r.reportVersion}</td>
+                      <td className="tabular-nums">{r.generatedAt ? new Date(r.generatedAt).toLocaleDateString() : "-"}</td>
+                      <td className="flex gap-2 px-4 py-2">
+                        <Link href={`/reports/${r.id}`} className="text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)]">View</Link>
+                        {r.status !== "ARCHIVED" && <Link href={`/reports/${r.id}`} className="text-slate-600 hover:text-slate-800">Generate</Link>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
-    {filtered.length===0? <Card><CardContent className="p-6 text-sm text-slate-500">No reports match filter.</CardContent></Card> :
-    <Card><CardContent className="p-0"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="px-4 py-2">Period</th><th>Region</th><th>Area</th><th>Status</th><th>Version</th><th>Generated</th><th>Actions</th></tr></thead><tbody>{filtered.map(r=>(
-      <tr key={r.id} className="border-t"><td className="px-4 py-2">{r.periodStart.slice(0,10)} → {r.periodEnd.slice(0,10)}</td><td>{r.region}</td><td>{r.area}</td><td><Badge status={r.status}/></td><td>v{r.reportVersion}</td><td>{r.generatedAt? new Date(r.generatedAt).toLocaleDateString(): "-"}</td>
-      <td className="px-4 py-2 flex gap-2"><Link href={`/reports/${r.id}`} className="text-emerald-600">View</Link>{r.status!=="ARCHIVED" && <Link href={`/reports/${r.id}`} className="text-slate-600">Generate</Link>}</td></tr>
-    ))}</tbody></table></div></CardContent></Card>}
-  </div>;
+  );
 }

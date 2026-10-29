@@ -37,7 +37,7 @@ async function run() {
     periodEnd: '2026-09-20',
   };
   const report = await reportsService.create(dto);
-  await reportsService.snapshotReport(report.id);
+  await reportsService.snapshotReportInternal(report.id);
   const genResult = await workflow.generateReport(report.id, ACTOR);
   const buffer = await workflow.downloadFile(report.id, genResult.reportFile!.id);
   

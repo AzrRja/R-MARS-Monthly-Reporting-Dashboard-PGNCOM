@@ -14,6 +14,7 @@ import { CreateImportLogDto } from '../src/imports/dto/import.dto';
 import { CreateReportFileDto } from '../src/report-files/dto/create-report-file.dto';
 import { SafeHttpFilter } from '../src/common/safe-http.filter';
 import { ReportWorkflowService } from '../src/reports/report-workflow.service';
+import { GotenbergClient } from '../src/reports/gotenberg.client';
 
 function src(p: string): string {
   return fs.readFileSync(p, 'utf-8');
@@ -97,7 +98,7 @@ describe('PLAN N — Security (18 cases)', () => {
       reportFile: { findFirst: async ({ where }: any) => store.find((f) => f.id === where.id && f.reportId === where.reportId) || null, findMany: async () => [] },
       reportDevice: { findMany: async () => [] },
     } as any;
-    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any);
+    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any, new GotenbergClient());
     const ok = await svc.getFile('r1', 'f1');
     expect(ok.id).toBe('f1');
     await expect(svc.getFile('r1', 'f2')).rejects.toThrow();
@@ -110,11 +111,11 @@ describe('PLAN N — Security (18 cases)', () => {
       reportFile: { findFirst: async ({ where }: any) => (where.id === 'f1' && where.reportId === 'r1' ? file : null), findMany: async () => [] },
       reportDevice: { findMany: async () => [] },
     } as any;
-    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any);
+    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any, new GotenbergClient());
     await expect(svc.getFile('r1', '../../../etc/passwd')).rejects.toThrow();
     const rec = await svc.getFile('r1', 'f1');
-    expect(rec.objectKey).toBe('generated/R-MARS_r1_v1.docx');
-    expect(rec.objectKey).not.toContain('..');
+    expect((rec as any).objectKey).toBeUndefined();
+    expect(rec.id).toBe('f1');
     const wfSrc = src('src/reports/report-workflow.service.ts');
     expect(wfSrc).toContain('findFirst({ where: { id: fileId, reportId }');
     expect(wfSrc).not.toContain('req.query.path');
@@ -282,5 +283,31 @@ describe('PLAN N — Security (18 cases)', () => {
     const hash = await bcrypt.hash('secret123', 12);
     expect(hash).not.toContain('secret123');
     expect(await bcrypt.compare('secret123', hash)).toBe(true);
+  });
+
+  test('19. workflow generate response omits objectKey (reused path)', () => {
+    const wfSrc = src('src/reports/report-workflow.service.ts');
+    const reusedBlock = wfSrc.split('reused: true')[1]?.split('sourceHash: templateHash')[0] || '';
+    expect(reusedBlock).toContain('reportFile:');
+    expect(reusedBlock).not.toContain('objectKey');
+  });
+
+  test('20. workflow generate response omits objectKey (fresh path)', () => {
+    const wfSrc = src('src/reports/report-workflow.service.ts');
+    const freshBlock = wfSrc.split('reused: false')[1]?.split('sourceHash: result.sourceHash')[0] || '';
+    expect(freshBlock).toContain('reportFile:');
+    expect(freshBlock).not.toContain('objectKey');
+  });
+
+  test('21. GenerateReportResponseDto excludes objectKey', () => {
+    const dtoSrc = src('src/reports/dto/report-workflow.dto.ts');
+    const genClass = dtoSrc.split('class GenerateReportResponseDto')[1]?.split('class ')[0] || '';
+    expect(genClass).not.toContain('objectKey');
+  });
+
+  test('22. ReportFileDto excludes objectKey', () => {
+    const dtoSrc = src('src/reports/dto/report-workflow.dto.ts');
+    const fileClass = dtoSrc.split('class ReportFileDto')[1]?.split('}')[0] || '';
+    expect(fileClass).not.toContain('objectKey');
   });
 });

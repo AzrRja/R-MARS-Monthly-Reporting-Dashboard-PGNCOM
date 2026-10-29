@@ -4,7 +4,7 @@ class FakePrisma {
   report: any;
   preventiveScheduleEntry: any; callDurationEntry: any; deviceManagementEntry: any;
   preventiveInspectionEntry: any; correctiveMaintenanceEntry: any; reportScheduleLink: any; reportEvidence: any;
-  constructor(devices: any[], report: any) {
+  constructor(devices: any[], report: any, options?: { queryFails?: boolean }) {
     this.report = {
       findUnique: async ({ where, include }: any) => {
         if (where.id !== report.id) return null;
@@ -12,13 +12,15 @@ class FakePrisma {
       },
     };
     const emptyList = { findMany: async () => [] };
-    this.preventiveScheduleEntry = emptyList;
-    this.callDurationEntry = emptyList;
-    this.deviceManagementEntry = emptyList;
-    this.preventiveInspectionEntry = emptyList;
-    this.correctiveMaintenanceEntry = emptyList;
-    this.reportScheduleLink = { findUnique: async () => null };
-    this.reportEvidence = emptyList;
+    const failingList = { findMany: async () => { throw new Error('DB connection lost'); } };
+    const useFailing = options?.queryFails === true;
+    this.preventiveScheduleEntry = useFailing ? failingList : emptyList;
+    this.callDurationEntry = useFailing ? failingList : emptyList;
+    this.deviceManagementEntry = useFailing ? failingList : emptyList;
+    this.preventiveInspectionEntry = useFailing ? failingList : emptyList;
+    this.correctiveMaintenanceEntry = useFailing ? failingList : emptyList;
+    this.reportScheduleLink = useFailing ? { findUnique: async () => { throw new Error('DB connection lost'); } } : { findUnique: async () => null };
+    this.reportEvidence = useFailing ? failingList : emptyList;
   }
 }
 
@@ -128,5 +130,18 @@ describe('Plan I — Report Data Assembly 2.1–2.7', () => {
   it('metadata carries the canonical T.7 title', async () => {
     const data = await svc.assemble('r1');
     expect(data.metadata.title).toBe('Monthly Report Region 1');
+  });
+
+  it('propagates database errors instead of silently returning empty data', async () => {
+    const failingSvc = new ReportAssemblyService(new FakePrisma(devices, report, { queryFails: true }) as any);
+    await expect(failingSvc.assemble('r1')).rejects.toThrow('DB connection lost');
+  });
+
+  it('handles legitimately absent optional data without error', async () => {
+    const data = await svc.assemble('r1');
+    expect(data.sections['2.1_preventive_schedules'].rows).toHaveLength(13);
+    expect(data.sections['2.5_corrective_maintenances'].rows).toHaveLength(0);
+    expect(data.sections['2.6_schedule_realization'].sharepoint.url).toBeNull();
+    expect(data.validation.passed).toBe(true);
   });
 });

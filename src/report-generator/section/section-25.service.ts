@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type S25Row = {
@@ -27,6 +27,9 @@ export class Section25Service {
       // Never auto-generate rows from Section 2.4 N.
       for (const tr of dataRows) {
         const cells = this.tpl.getLogicalCells(tr);
+        // Col0 too: strip the native w:numPr numId=22 so an empty corrective
+        // table shows no phantom "1." bullet. Empty text + no list = blank cell.
+        if (cells[0]) this.tpl.setCellText(cells[0], '', { isNumberCell: true });
         for (let ci = 1; ci < cells.length; ci++) {
           const c = cells[ci];
           if (c.nodeName === 'w:sdt') this.tpl.clearCell(c);
@@ -38,7 +41,10 @@ export class Section25Service {
     rows.forEach((r, i) => {
       const cells = this.tpl.getLogicalCells(dataRows[i]);
       // cells: 0 No, 1 Tanggal, 2 Alias, 3 Lokasi, 4 Anomali, 5 Solusi, 6 Status
-      if (cells[0]) this.tpl.setCellText(cells[0], String(i + 1));
+      // isNumberCell: T6 col0 rows carry native Word list numbering (w:numPr numId=22).
+      // Stripping it (as 2.1-2.4/2.7 do) prevents Word rendering the native "1."
+      // together with the injected "1" as a duplicated "1.1".
+      if (cells[0]) this.tpl.setCellText(cells[0], String(i + 1), { isNumberCell: true });
       // Date SDT carries w:fullDate default 2025-02-20: unwrap to plain text cell
       // so the default can never leak into document.xml, even as metadata.
       if (cells[1]) {
@@ -71,5 +77,17 @@ export class Section25Service {
         else this.tpl.setCellText(cells[6], '');
       }
     });
+    // Surplus template rows (baseline 10 rows > user rows): blank every cell and
+    // strip col0's native w:numPr so no phantom row number ("3.", "4." ...) renders
+    // for rows the user never filled. Row structure/geometry preserved.
+    for (let i = rows.length; i < dataRows.length; i++) {
+      const cells = this.tpl.getLogicalCells(dataRows[i]);
+      if (cells[0]) this.tpl.setCellText(cells[0], '', { isNumberCell: true });
+      for (let ci = 1; ci < cells.length; ci++) {
+        const c = cells[ci];
+        if (c.nodeName === 'w:sdt') this.tpl.clearCell(c);
+        else this.tpl.setCellText(c, '');
+      }
+    }
   }
 }

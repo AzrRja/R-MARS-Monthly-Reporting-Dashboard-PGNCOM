@@ -1,5 +1,6 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import { XMLSerializer } from '@xmldom/xmldom';
+import type { Document, Element, Node as XmlNode } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type StructCheck = { id: string; expected: string; actual: string; pass: boolean };
@@ -18,8 +19,6 @@ export class DocxStructureValidator {
     add('sectCount', sectCount === 5, '5', String(sectCount));
     const pbCount = Array.from(doc.getElementsByTagName('w:br')).filter(e => e.getAttribute('w:type') === 'page').length;
     add('pageBreaks', pbCount === 5, '5', String(pbCount));
-
-    const grids = [...doc.documentElement.innerHTML ? [] : []];
 
     // T.7.1: per-device tables legitimately GROW beyond baseline after row
     // expansion (MEDAN 30). Grid columns stay exact; row counts are >= baseline.
@@ -87,10 +86,22 @@ export class DocxStructureValidator {
     const dupIds = allIds.filter((v, i) => allIds.indexOf(v) !== i);
     add('SDT ids unique', dupIds.length === 0, 'no duplicates', dupIds.length === 0 ? `unique ${allIds.length}` : `dup ${dupIds.slice(0, 3).join(',')}`);
 
-    const docXml = new (require('@xmldom/xmldom').XMLSerializer)().serializeToString(doc);
+    // Boundary: the generator hands us an @xmldom/xmldom Document, while this
+    // public signature intentionally stays lib.dom `Document` for callers. The
+    // two implementations overlap on everything used here, so the only cast is
+    // at the serializer itself.
+    const docXml = new XMLSerializer().serializeToString(doc as unknown as XmlNode);
+    // R-01-7: header reflow inserts <w:br/> inside some labels, so raw XML
+    // substring checks are invalid — compare on tag-stripped text instead.
+    const docText = docXml
+      .replace(/<w:br\s*\/>/g, '')
+      .replace(/<w:tab\s*\/>/g, ' ')
+      .replace(/<\/w:p>/g, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
     add('no 0000175', !docXml.includes('0000175'), 'absent', docXml.includes('0000175') ? 'present' : 'absent');
-    add('Jawal preserved', docXml.includes('Jawal Rencana Periode Berikutnya'), 'present', docXml.includes('Jawal Rencana Periode Berikutnya') ? 'present' : 'missing');
-    add('Compiring preserved', docXml.includes('Compiring Usage Wifi'), 'present', docXml.includes('Compiring Usage Wifi') ? 'present' : 'missing');
+    add('Jadwal preserved', docText.includes('Jadwal Rencana Periode Berikutnya'), 'present', docText.includes('Jadwal Rencana Periode Berikutnya') ? 'present' : 'missing');
+    add('Compiring preserved', docText.includes('Compiring Usage Wifi'), 'present', docText.includes('Compiring Usage Wifi') ? 'present' : 'missing');
     const onCount = (docXml.match(/>O<\/w:t>/g) || []).length;
     const nCount = (docXml.match(/>N<\/w:t>/g) || []).length;
     add('O/N present', onCount >= 7 && nCount >= 7, '>=7 each', `O=${onCount} N=${nCount}`);

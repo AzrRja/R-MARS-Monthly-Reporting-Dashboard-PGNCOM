@@ -14,7 +14,9 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
     "test": "jest",
-    "test:watch": "jest --watch"
+    "test:watch": "jest --watch",
+    "test:integration": "jest test/integration-report-generation.spec.ts --runInBand",
+    "manual:reports": "ts-node scripts/check-reports.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

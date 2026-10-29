@@ -28,6 +28,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      gotenberg:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -36,15 +38,20 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
       GOTENBERG_URL: http://gotenberg:3000
+      # Persistent storage root for generated reports + evidence. Must match the
+      # container path written by report generation and evidence upload, which is
+      # `process.cwd()/generated` (= /app/generated, since WORKDIR=/app), and the
+      # LocalFileStorage default when no FILE_STORAGE_ROOT is injected.
+      FILE_STORAGE_ROOT: /app/generated
     ports:
       - "${API_PORT:-3000}:3000"
-    # NOTE: generated files live in the container-local /app/generated (correct
-    # ownership via Dockerfile). Mounting a host/named volume here would make it
-    # root-owned and break writes as USER app. Production file persistence is
-    # handled by the S3-compatible FileStorage backend (see FILE_STORAGE_RELEASE_S.md).
-    # Uncomment only if the mount point is pre-chowned to uid:gid 1000:1000:
-    # volumes:
-    #   - rmars-generated:/app/generated
+    # Persistent generated files + evidence, surviving API container replacement.
+    # On first mount of an EMPTY named volume, Docker copies the image dir's
+    # ownership (chown -R app:app /app/generated in Dockerfile.api => app:app,
+    # uid 100 / gid 101 on node:22-alpine), so the directory stays writable by
+    # USER app without broadening permissions. The API process is NOT run as root.
+    volumes:
+      - rmars-generated:/app/generated
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
       interval: 30s
@@ -69,6 +76,14 @@ services:
     restart: unless-stopped
     command: ["gotenberg", "--api-timeout=60s"]
     # Internal only — not published. Visual validation path only.
+    # Healthcheck: use wget or curl if present (image toolset not guaranteed).
+    # `sh` is present on the Debian base; fail explicitly if no HTTP client exists.
+    healthcheck:
+      test: ["CMD-SHELL", "if command -v wget >/dev/null 2>&1; then wget -qO- http://127.0.0.1:3000/health >/dev/null 2>&1; elif command -v curl >/dev/null 2>&1; then curl -fsS http://127.0.0.1:3000/health >/dev/null 2>&1; else echo 'no http client (wget/curl) available for healthcheck' >&2; exit 1; fi"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   rmars-pgdata:

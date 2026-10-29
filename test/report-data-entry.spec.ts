@@ -1,8 +1,17 @@
 import { ReportDataService } from '../src/report-data/report-data.service';
 import { ReportAssemblyService } from '../src/report-assembly/report-assembly.service';
+import { LocalFileStorage } from '../src/storage/file-storage';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 const ACTOR = { userId: 'u-admin-1', role: 'ADMIN', username: 'admin' };
 const RD = { id: 'rd1', reportId: 'r1', aliasRaw: '(REG 1) LAMP_OMM', locationRaw: 'Lampung' };
+
+// Isolated temp storage root so evidence uploads never write into cwd/generated.
+let storageRoot: string;
+beforeAll(() => { storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rmars-data-entry-')); });
+afterAll(() => { fs.rmSync(storageRoot, { recursive: true, force: true }); });
 
 type Store = Record<string, any[]>;
 
@@ -93,7 +102,7 @@ function fakePrisma(store: Store) {
 function svc(store: Store) {
   const prisma = fakePrisma(store);
   const audit = { record: async (input: any) => { const rec = { id: `a${store.auditLog.length + 1}`, ...input, createdAt: new Date() }; store.auditLog.push(rec); return rec; } };
-  return new ReportDataService(prisma, audit as any);
+  return new ReportDataService(prisma, audit as any, new LocalFileStorage(storageRoot));
 }
 
 describe('PLAN T — Report data entry (Section 2 manual input)', () => {
@@ -242,12 +251,14 @@ describe('PLAN T — Report data entry (Section 2 manual input)', () => {
     const s = svc(store);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 10, 0, 0, 0, 20, 8, 2, 0, 0, 0]);
     const file = { originalname: 'batt.png', mimetype: 'image/png', size: png.length, buffer: png } as unknown as Express.Multer.File;
-    const rec = await s.uploadEvidence('r1', 'rd1', 'BATTERY', file, ACTOR);
+    const rec = await s.uploadEvidence('r1', 'rd1', 'BATTERY', 0, file, ACTOR);
     expect(rec.evidenceType).toBe('BATTERY');
-    expect(rec.width).toBe(10);
-    await expect(s.uploadEvidence('r1', 'rd1', 'WLAN', { originalname: 'x.gif', mimetype: 'image/gif', size: 10, buffer: Buffer.from('GIF89a....') } as any, ACTOR)).rejects.toThrow();
-    await expect(s.uploadEvidence('r1', 'rd1', 'GSM', { originalname: 'evil.exe', mimetype: 'image/png', size: 10, buffer: Buffer.from('MZ..........') } as any, ACTOR)).rejects.toThrow();
-    await expect(s.uploadEvidence('r1', 'other-rd', 'GSM', file, ACTOR)).rejects.toThrow();
+    expect(rec.id).toBeTruthy();
+    const stored = store.reportEvidence.find((e: any) => e.id === rec.id);
+    expect(stored?.width).toBe(10);
+    await expect(s.uploadEvidence('r1', 'rd1', 'WLAN', 0, { originalname: 'x.gif', mimetype: 'image/gif', size: 10, buffer: Buffer.from('GIF89a....') } as any, ACTOR)).rejects.toThrow();
+    await expect(s.uploadEvidence('r1', 'rd1', 'GSM', 0, { originalname: 'evil.exe', mimetype: 'image/png', size: 10, buffer: Buffer.from('MZ..........') } as any, ACTOR)).rejects.toThrow();
+    await expect(s.uploadEvidence('r1', 'other-rd', 'GSM', 0, file, ACTOR)).rejects.toThrow();
     const assembly = new ReportAssemblyService(fakePrisma(store) as any);
     const data = await assembly.assemble('r1');
     expect(data.sections['2.7_evidences'].rows.find((r) => r.reportDeviceId === 'rd1')?.batteryRef).toBe(rec.id);

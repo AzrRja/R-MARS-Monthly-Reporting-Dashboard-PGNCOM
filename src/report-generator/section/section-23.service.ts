@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type S23Row = {
@@ -27,12 +27,32 @@ const COLS: (keyof Omit<S23Row, 'aliasRaw'>)[] = [
   'gsm80PctRaw',
 ];
 
+/** Snapshot fields this section reads; callers may pass the full device record. */
+export type S23Device = { aliasRaw: string };
+
 @Injectable()
 export class Section23Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, reportDevices: any[], rows?: S23Row[]) {
+  inject(doc: Document, reportDevices: S23Device[], rows?: S23Row[]) {
     const t4 = this.tpl.findTableBySignature(doc, 10, 14);
     if (!t4) throw new Error('T4 Section 2.3 not found');
+    // R-01-1 (conservative): normalise the header row (row 0) so labels split
+    // across two paragraphs as a layout artifact (e.g. "Wifi Usage" + "(MB)")
+    // render on one line. Labels, characters, alignment, widths, tblGrid and
+    // all geometry are preserved — only paragraph-count is collapsed.
+    const headerTr = Array.from(t4.childNodes).find((n) => n.nodeName === 'w:tr') as Element | undefined;
+    if (headerTr) {
+      // R-01-7 Task A: the master header cell 9 carries a leftover form-field
+      // SDT around "Maximum Quota" plus a dangling " GB" run, which renders as
+      // two clipped non-bold fragments. Replace the whole cell content with the
+      // real label (unit in parentheses) and drop the inner SDT.
+      const headerCells = this.tpl.getLogicalCells(headerTr);
+      if (headerCells[9]) {
+        this.tpl.setHeaderCellLabel(headerCells[9], 'GSM 80% dari Maximum Quota (GB)');
+      }
+      // R-01-7 Task B: word-boundary wrapping + minimal per-cell shrink.
+      this.tpl.normalizeTableHeader(t4);
+    }
     // T.7.1: expand beyond the 13-row baseline (prototype = last data row;
     // row1 carries 5 SDTs vs 4 elsewhere, so cloning the last row is stable).
     const dataRows = this.tpl.ensureDataRows(t4, 1, 0, Math.max(reportDevices.length, 1));

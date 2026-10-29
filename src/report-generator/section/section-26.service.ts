@@ -1,11 +1,12 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
+import PizZip from 'pizzip';
 import { DocxTemplateService } from '../docx-template.service';
 
 @Injectable()
 export class Section26Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, url?: string | null, displayName?: string | null, zip?: any) {
+  inject(doc: Document, url?: string | null, displayName?: string | null, zip?: PizZip) {
     const paras = Array.from(doc.getElementsByTagName('w:p')) as Element[];
     for (const p of paras) {
       const txt = Array.from(p.getElementsByTagName('w:t')).map(n => n.textContent || '').join('');
@@ -66,7 +67,7 @@ export class Section26Service {
     }
   }
 
-  private removeExternalRel(zip: any, rId: string) {
+  private removeExternalRel(zip: PizZip, rId: string) {
     try {
       const relsFile = zip.file('word/_rels/document.xml.rels');
       if (!relsFile) return;
@@ -77,7 +78,7 @@ export class Section26Service {
     } catch { /* rel cleanup best-effort */ }
   }
 
-  private retargetExternalRel(zip: any, rId: string, url: string) {
+  private retargetExternalRel(zip: PizZip, rId: string, url: string) {
     try {
       const relsFile = zip.file('word/_rels/document.xml.rels');
       if (!relsFile) return;

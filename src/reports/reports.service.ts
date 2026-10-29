@@ -1,10 +1,11 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateReportDto, UpdateReportDto } from './dto/create-report.dto';
 import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
 import { resolveActiveTemplate } from '../report-generator/template-registry';
 import { REPORT_TITLE } from './report.constants';
+import { areaPrefixes, aliasMatchesAreaPrefix } from '../devices/area.guard';
 
 @Injectable()
 export class ReportsService {
@@ -70,12 +71,24 @@ export class ReportsService {
     });
   }
 
-  findAll() {
-    return this.prisma.report.findMany({ orderBy: { createdAt: 'desc' } });
+  findAll(user?: { role: string; allowedAreas?: string[] }) {
+    const where: any = {};
+    if (user && user.role !== 'ADMIN') {
+      if (!user.allowedAreas?.length) return Promise.resolve([]);
+      where.area = { in: user.allowedAreas, mode: 'insensitive' };
+    }
+    return this.prisma.report.findMany({ where, orderBy: { createdAt: 'desc' } });
   }
 
-  findOne(id: string) {
-    return this.prisma.report.findUnique({ where: { id }, include: { reportDevices: true, permitAttachments: true, reportFiles: true } });
+  async findOne(id: string, user?: { role: string; allowedAreas?: string[] }) {
+    const report = await this.prisma.report.findUnique({ where: { id }, include: { reportDevices: true, permitAttachments: true, reportFiles: true } });
+    if (!report) return null;
+    if (user && user.role !== 'ADMIN') {
+      if (!user.allowedAreas?.length || !user.allowedAreas.some(a => a.toUpperCase() === String(report.area || '').toUpperCase())) {
+        return null;
+      }
+    }
+    return report;
   }
 
   async update(id: string, dto: UpdateReportDto, actor?: AuthActor, reqMeta?: { ipAddress?: string; userAgent?: string }) {
@@ -94,26 +107,38 @@ export class ReportsService {
     return this.prisma.report.delete({ where: { id } });
   }
 
-  // T.7 §13: snapshot is scoped to the report's own area — devices of other
-  // areas must never leak into this report. Prefix map derived from master
-  // device aliases: LAMPUNG->LAMP_, MEDAN->MDN_, BATAM->BTM_, DUMAI->DUM_,
-  // PALEMBANG->PLM_. Fallback: case-insensitive location match.
-  private static readonly AREA_PREFIX: Record<string, string> = {
-    LAMPUNG: 'LAMP_',
-    MEDAN: 'MDN_',
-    BATAM: 'BTM_',
-    DUMAI: 'DUM_',
-    PALEMBANG: 'PLM_',
-  };
-
-  async snapshotReport(reportId: string) {
+  async snapshotReport(reportId: string, user: { role: string; allowedAreas?: string[] }) {
     const report = await this.prisma.report.findUnique({ where: { id: reportId } });
     if (!report) throw new BadRequestException('report not found');
+
+    if (user.role !== 'ADMIN' && user.role !== 'PIC') {
+      throw new ForbiddenException('No access to this report');
+    }
+
+    if (user.role === 'PIC') {
+      const allowed = (user.allowedAreas ?? []).map(a => a.toUpperCase());
+      const reportArea = String(report.area || '').toUpperCase();
+      if (!reportArea || allowed.length === 0 || !allowed.includes(reportArea)) {
+        throw new ForbiddenException('No access to this report');
+      }
+    }
+
+    return this._executeSnapshot(reportId);
+  }
+
+  async snapshotReportInternal(reportId: string) {
+    return this._executeSnapshot(reportId);
+  }
+
+  private async _executeSnapshot(reportId: string) {
+    const report = await this.prisma.report.findUnique({ where: { id: reportId } });
+    if (!report) throw new BadRequestException('report not found');
+
     const devices = await this.prisma.device.findMany();
-    const prefix = ReportsService.AREA_PREFIX[String(report.area || '').toUpperCase()];
-    const filtered = prefix
-      ? devices.filter(d => d.aliasRaw.includes(prefix))
-      : devices.filter(d => d.location.toLowerCase() === String(report.area || '').toLowerCase());
+    const prefixes = areaPrefixes(String(report.area || '').toUpperCase());
+    const filtered = prefixes.length > 0
+      ? devices.filter(d => aliasMatchesAreaPrefix(d.aliasRaw, prefixes))
+      : devices.filter(d => d.location.trim().toLowerCase() === String(report.area || '').trim().toLowerCase());
     const rows = filtered.map(d => ({
       reportId,
       deviceId: d.id,
@@ -127,6 +152,8 @@ export class ReportsService {
       locationRaw: d.location,
       radioTypeRaw: d.radioType,
       groupingChannelRaw: null as string | null,
+      conditionSnapshot: d.condition,
+      maintenanceNotesSnapshot: d.maintenanceNotes,
     }));
     await this.prisma.$transaction([
       this.prisma.report.update({

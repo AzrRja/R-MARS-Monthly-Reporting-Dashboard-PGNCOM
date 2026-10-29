@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
 
 export interface FileStorage {
   save(relativePath: string, data: Buffer): Promise<string>;
@@ -11,6 +12,39 @@ export interface FileStorage {
 }
 
 const GENERATED_DIR = 'generated';
+
+/**
+ * Atomically publish `data` at `target`.
+ *
+ * Writes to a unique temporary file in the SAME directory (same filesystem),
+ * fsyncs and closes it, then renames it onto the final path. A reader either
+ * sees the previous file or the fully written file — never a partial one. On
+ * failure the temporary file is removed best-effort so no `.tmp` litter remains.
+ *
+ * This guarantees atomic *filesystem* publication only. It does NOT make the
+ * subsequent database write transactional with the file: a crash between the
+ * rename and the DB commit can still leave a file without a matching row (or
+ * vice-versa). Callers compensate where the architecture supports it.
+ */
+export function writeFileAtomic(target: string, data: Buffer): void {
+  const dir = path.dirname(target);
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmp, 'wx');
+    fs.writeSync(fd, data, 0, data.length, 0);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* already closed */ }
+    }
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* tmp cleanup best-effort */ }
+    throw e;
+  }
+}
 
 function safeJoin(root: string, rel: string): string {
   const normalized = rel.replace(/\\/g, '/');
@@ -28,10 +62,16 @@ export class LocalFileStorage implements FileStorage {
     this.root = root ?? path.join(process.cwd(), GENERATED_DIR);
   }
 
+  /** Absolute storage root. Read-only accessor for diagnostics/reconciliation. */
+  get storageRoot(): string {
+    return this.root;
+  }
+
   async save(relativePath: string, data: Buffer): Promise<string> {
     const full = safeJoin(this.root, relativePath);
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, data);
+    // Atomic publish: never expose a partially written final file.
+    writeFileAtomic(full, data);
     return full;
   }
 

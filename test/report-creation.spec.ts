@@ -142,3 +142,135 @@ describe('PLAN T.2 — Report creation hardening', () => {
     expect(created.title).toBe(REPORT_TITLE);
   });
 });
+
+describe('Snapshot Authorization (defense-in-depth)', () => {
+  function makeSnapshotPrisma(reports: any[], devices: any[] = []) {
+    return {
+      report: {
+        findUnique: async ({ where }: any) => reports.find(r => r.id === where.id) || null,
+        update: async ({ where, data }: any) => {
+          const r = reports.find(r => r.id === where.id);
+          if (r && data.reportVersion?.increment) r.reportVersion = (r.reportVersion || 0) + data.reportVersion.increment;
+          return r;
+        },
+      },
+      device: { findMany: async () => devices },
+      reportDevice: {
+        deleteMany: async () => ({ count: 0 }),
+        createMany: async ({ data }: any) => ({ count: data.length }),
+        findMany: async ({ where }: any) => [],
+      },
+      reportFile: { deleteMany: async () => ({ count: 0 }) },
+      $transaction: async (ops: any[]) => { for (const op of ops) await op; },
+    } as any;
+  }
+
+  const lampReport = { id: 'r-lamp', area: 'LAMPUNG', reportVersion: 1 };
+  const medanReport = { id: 'r-med', area: 'MEDAN', reportVersion: 1 };
+
+  it('ADMIN can snapshot any report', async () => {
+    const prisma = makeSnapshotPrisma([lampReport, medanReport]);
+    const svc = new ReportsService(prisma);
+    const result = await svc.snapshotReport('r-med', { role: 'ADMIN' });
+    expect(result).toBeDefined();
+  });
+
+  it('PIC can snapshot report in assigned area', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    const result = await svc.snapshotReport('r-lamp', { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+    expect(result).toBeDefined();
+  });
+
+  it('PIC cannot snapshot report in another area', async () => {
+    const prisma = makeSnapshotPrisma([lampReport, medanReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-med', { role: 'PIC', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('VIEWER is denied at service layer', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-lamp', { role: 'VIEWER', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('PIC with no areas is denied', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-lamp', { role: 'PIC', allowedAreas: [] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('PIC with undefined allowedAreas is denied', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-lamp', { role: 'PIC' }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('case-insensitive area matching succeeds', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    const result = await svc.snapshotReport('r-lamp', { role: 'PIC', allowedAreas: ['lampung'] });
+    expect(result).toBeDefined();
+  });
+
+  it('null report area denies non-ADMIN', async () => {
+    const nullAreaReport = { id: 'r-null', area: null, reportVersion: 1 };
+    const prisma = makeSnapshotPrisma([nullAreaReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-null', { role: 'PIC', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('empty string report area denies non-ADMIN', async () => {
+    const emptyAreaReport = { id: 'r-empty', area: '', reportVersion: 1 };
+    const prisma = makeSnapshotPrisma([emptyAreaReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-empty', { role: 'PIC', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('invalid area JAMBI report inaccessible to valid-area PIC', async () => {
+    const jambiReport = { id: 'r-jambi', area: 'JAMBI', reportVersion: 1 };
+    const prisma = makeSnapshotPrisma([jambiReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-jambi', { role: 'PIC', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('invalid area BENGKULU report inaccessible to valid-area PIC', async () => {
+    const bklReport = { id: 'r-bkl', area: 'BENGKULU', reportVersion: 1 };
+    const prisma = makeSnapshotPrisma([bklReport]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReport('r-bkl', { role: 'PIC', allowedAreas: ['LAMPUNG'] }))
+      .rejects.toThrow('No access to this report');
+  });
+
+  it('unauthorized snapshot does not modify data', async () => {
+    let transactionCalled = false;
+    const prisma = makeSnapshotPrisma([lampReport, medanReport]);
+    prisma.$transaction = async () => { transactionCalled = true; };
+    const svc = new ReportsService(prisma);
+    try {
+      await svc.snapshotReport('r-med', { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+    } catch {}
+    expect(transactionCalled).toBe(false);
+  });
+
+  it('snapshotReportInternal works without user context', async () => {
+    const prisma = makeSnapshotPrisma([lampReport]);
+    const svc = new ReportsService(prisma);
+    const result = await svc.snapshotReportInternal('r-lamp');
+    expect(result).toBeDefined();
+  });
+
+  it('snapshotReportInternal still rejects missing report', async () => {
+    const prisma = makeSnapshotPrisma([]);
+    const svc = new ReportsService(prisma);
+    await expect(svc.snapshotReportInternal('nonexistent'))
+      .rejects.toThrow('report not found');
+  });
+});

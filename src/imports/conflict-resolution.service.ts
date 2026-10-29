@@ -1,13 +1,15 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthActor, CONFLICT_RESOLUTIONS, ConflictResolutionName } from '../audit/audit-actions';
+import { locationToAreaCode } from '../devices/area.guard';
 
 export type ResolveInput = {
   importId: string | null;
   conflictId: string;
   resolution: ConflictResolutionName;
   actor: AuthActor;
+  allowedAreas?: string[];
   ipAddress?: string;
   userAgent?: string;
 };
@@ -69,6 +71,12 @@ export class ConflictResolutionService {
         if (!sub) throw new BadRequestException({ code: 'RESOLUTION_NOT_ALLOWED', message: 'ACCEPT_SOURCE requires a subscribe-anchored master conflict' });
         const device = await tx.device.findFirst({ where: { subscribeNumber: sub } });
         if (!device) throw new BadRequestException({ code: 'DEVICE_NOT_FOUND', message: 'master device no longer exists' });
+        if (actor.role !== 'ADMIN' && input.allowedAreas) {
+          const deviceArea = locationToAreaCode(device.location);
+          if (!deviceArea || !input.allowedAreas.some(a => a.toUpperCase() === deviceArea.toUpperCase())) {
+            throw new ForbiddenException({ code: 'AREA_ACCESS_DENIED', message: 'cannot resolve conflict for device outside your authorized areas' });
+          }
+        }
         const { deviceKey, nullable } = MASTER_FIELD[code];
         const current = (device as any)[deviceKey] as string | null;
         const curNorm = deviceKey === 'aliasRaw' ? normalizeAlias(String(current ?? '')) : current;

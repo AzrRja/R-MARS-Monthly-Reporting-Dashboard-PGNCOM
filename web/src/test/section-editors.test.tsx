@@ -51,6 +51,9 @@ function mockAll() {
     if (url.includes("/files")) {
       return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [], text: async () => "[]" });
     }
+    if (url.includes("/attachments/permit")) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [], text: async () => "[]" });
+    }
     if (url.includes("/reports/r1")) {
       return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => reportData, text: async () => JSON.stringify(reportData) });
     }
@@ -181,7 +184,7 @@ describe("PLAN T — Section editors UI", () => {
     expect(screen.getByLabelText("WLAN DATA USAGE evidence (REG 1) LAMP_OMM")).toBeInTheDocument();
     expect(screen.getByLabelText("GSM DATA USAGE evidence (REG 1) LAMP_OMM")).toBeInTheDocument();
     expect(screen.getAllByRole("img").length).toBe(2);
-    expect(screen.getByLabelText("BATTERY file (REG 1) LAMP_OMM")).toBeInTheDocument();
+    expect(screen.getByLabelText("BATTERY slot 1 file (REG 1) LAMP_OMM")).toBeInTheDocument();
   });
 
   it("2.7 renders evidence slots for every supplied device (no 13-device cap)", async () => {
@@ -227,8 +230,8 @@ describe("PLAN T — Section editors UI", () => {
       expect(screen.getByLabelText(`WLAN DATA USAGE evidence ${d.aliasRaw}`)).toBeInTheDocument();
       expect(screen.getByLabelText(`GSM DATA USAGE evidence ${d.aliasRaw}`)).toBeInTheDocument();
     }
-    // 15 devices x 3 slots = 45 file inputs; would be 39 if capped at 13.
-    expect(screen.getAllByLabelText(/ file \(REG 1\) MEDAN_EV/).length).toBe(45);
+    // 15 devices x 3 categories x 2 slots = 90 file inputs; would be 78 if capped at 13.
+    expect(screen.getAllByLabelText(/ slot \d file \(REG 1\) MEDAN_EV/).length).toBe(90);
   });
 
   it("VIEWER sees no edit controls", async () => {

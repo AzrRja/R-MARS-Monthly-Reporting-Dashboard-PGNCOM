@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReportDataContract } from './dto/report-data.dto';
 import { parseHmsSeconds, secondsToHms } from '../common/time.util';
 import { isoToDisplayOrRaw as fmtDate } from '../common/date.util';
-import { expectedDeviceCount } from './report-assembly.config';
+import { expectedDeviceCount, isKnownArea } from './report-assembly.config';
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -24,13 +24,13 @@ export class ReportAssemblyService {
     const permit = report.permitAttachments[0] ?? null;
 
     const [schedules, durations, managements, inspections, corrective, scheduleLink, evidences] = await Promise.all([
-      this.prisma.preventiveScheduleEntry.findMany({ where: { reportId } }).catch(() => []),
-      this.prisma.callDurationEntry.findMany({ where: { reportId } }).catch(() => []),
-      this.prisma.deviceManagementEntry.findMany({ where: { reportId } }).catch(() => []),
-      this.prisma.preventiveInspectionEntry.findMany({ where: { reportId } }).catch(() => []),
-      this.prisma.correctiveMaintenanceEntry.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }).catch(() => []),
-      this.prisma.reportScheduleLink.findUnique({ where: { reportId } }).catch(() => null),
-      this.prisma.reportEvidence.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }).catch(() => []),
+      this.prisma.preventiveScheduleEntry.findMany({ where: { reportId } }),
+      this.prisma.callDurationEntry.findMany({ where: { reportId } }),
+      this.prisma.deviceManagementEntry.findMany({ where: { reportId } }),
+      this.prisma.preventiveInspectionEntry.findMany({ where: { reportId } }),
+      this.prisma.correctiveMaintenanceEntry.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.reportScheduleLink.findUnique({ where: { reportId } }),
+      this.prisma.reportEvidence.findMany({ where: { reportId }, orderBy: { createdAt: 'asc' } }),
     ]);
     const schedByDevice = new Map((schedules as any[]).map(s => [s.reportDeviceId, s]));
     const durByDevice = new Map((durations as any[]).map(s => [s.reportDeviceId, s]));
@@ -197,16 +197,24 @@ export class ReportAssemblyService {
       blockers: [],
     };
 
-    const evByDeviceType = new Map((evidences as any[]).map(e => [`${e.reportDeviceId}:${e.evidenceType}`, e]));
+    // R-01-3: up to two evidence rows per (device, type), keyed by slot 0/1.
+    const evByDeviceTypeSlot = new Map((evidences as any[]).map(e => [`${e.reportDeviceId}:${e.evidenceType}:${e.slotIndex ?? 0}`, e]));
+    const ref = (deviceId: string, type: string, slot: number): string | null =>
+      (evByDeviceTypeSlot.get(`${deviceId}:${type}:${slot}`) as any)?.id ?? null;
     const s2_7 = {
       rows: devices.map(d => ({
         reportDeviceId: d.id,
         aliasRaw: d.aliasRaw,
-        batteryRef: (evByDeviceType.get(`${d.id}:BATTERY`) as any)?.id ?? null,
-        wlanRef: (evByDeviceType.get(`${d.id}:WLAN`) as any)?.id ?? null,
-        gsmRef: (evByDeviceType.get(`${d.id}:GSM`) as any)?.id ?? null,
+        // Backwards-compatible single refs (slot 0) preserved for older callers.
+        batteryRef: ref(d.id, 'BATTERY', 0),
+        wlanRef: ref(d.id, 'WLAN', 0),
+        gsmRef: ref(d.id, 'GSM', 0),
+        // Per-slot refs for the two-image model.
+        batteryRefs: [ref(d.id, 'BATTERY', 0), ref(d.id, 'BATTERY', 1)],
+        wlanRefs: [ref(d.id, 'WLAN', 0), ref(d.id, 'WLAN', 1)],
+        gsmRefs: [ref(d.id, 'GSM', 0), ref(d.id, 'GSM', 1)],
       })),
-      permit: permit ? { id: permit.id, fileName: permit.fileName, objectKey: permit.objectKey, mimeType: permit.mimeType } : null,
+      permit: permit ? { id: permit.id, fileName: permit.fileName, mimeType: permit.mimeType } : null,
       status: 'READY_WITH_CAVEATS',
       blockers: ['mandatory evidence rules TBD (§24)'],
     };
@@ -221,8 +229,14 @@ export class ReportAssemblyService {
     // T.7 §13: expected snapshot size follows the area's own device count
     // (gap 0000175 never invented). Exact expectations come from the scoped
     // snapshot itself — the check guards empty snapshots and leakage.
-    const expected = expectedDeviceCount(report.area, devices.length);
-    add('snapshotCount', devices.length > 0 && devices.length <= expected && devices.length === expected, `report_devices ${report.area} expected ${expected} (gap 0000175 not invented): ${devices.length}`);
+    // Unconfigured areas always FAIL count validation to prevent silent passes.
+    const knownArea = isKnownArea(report.area);
+    const expected = knownArea ? expectedDeviceCount(report.area, 0) : null;
+    const countValid = knownArea && devices.length > 0 && devices.length === expected;
+    const countMsg = !knownArea
+      ? `UNCONFIGURED AREA ${report.area} — add expected count to EXPECTED_DEVICES_BY_AREA before generating reports (found ${devices.length} devices)`
+      : `report_devices ${report.area} expected ${expected}: ${devices.length}`;
+    add('snapshotCount', countValid, countMsg);
     add('snapshotGap', !devices.some(d => d.subscribeNumberRaw === '0000175'), 'no 0000175 in snapshot (B10 DEFER preserved)');
     add('subscribeString', devices.every(d => /^\d{7}$/.test(d.subscribeNumberRaw)) || devices.every(d => !d.subscribeNumberRaw), 'subscribe STRING 7 digits');
     add('aliasRawExact', devices.every(d => !!d.aliasRaw), 'aliasRaw exact present');
