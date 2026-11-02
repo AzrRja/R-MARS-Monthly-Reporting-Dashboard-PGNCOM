@@ -76,7 +76,7 @@ describe('R-01-1 — Section 2.3 T4 header conservative normalisation', () => {
       // Some template header cells have 2 paragraphs (layout artifact).
     }
     s23.inject(doc, [device(1), device(2)], [
-      { aliasRaw: '(REG 1) LAMP_DEV1', lastCheckedRaw: '2026-07-05', batteryLevelRaw: '88', wifiCurrentRaw: '100', wifiPrevRaw: '90', wifiComparisonRaw: '>', gsmCurrentRaw: '50', gsmPrevRaw: '60', gsmComparisonRaw: '<', gsm80PctRaw: 'N' },
+      { aliasRaw: '(REG 1) LAMP_DEV1', batteryLevelRaw: '88', wifiCurrentRaw: '100', wifiPrevRaw: '90', wifiComparisonRaw: '>', gsmCurrentRaw: '50', gsmPrevRaw: '60', gsmComparisonRaw: '<', gsm80PctRaw: 'N' },
     ]);
     const cells = headerCells(doc);
     expect(cells.length).toBe(10);
@@ -156,5 +156,91 @@ describe('R-01-1 — Section 2.3 T4 header conservative normalisation', () => {
       return new XMLSerializer().serializeToString(tc.getElementsByTagName('w:tcPr')[0]);
     });
     expect(tcPrAfter).toEqual(tcPrBefore);
+  });
+});
+
+function dataRows(doc: Document): Element[] {
+  return trs(t4(doc)).slice(1) as Element[];
+}
+
+function dataCellTexts(doc: Document, rowIdx: number): string[] {
+  return tpl.getLogicalCells(dataRows(doc)[rowIdx]).map((c) => cellText(c).trim());
+}
+
+describe('Section 2.3 value-column alignment (Last Checked removed)', () => {
+  // Regression: T4 has exactly 10 columns and ONE conflated
+  // "Last Checked Battery Level (%)" column. COLS used to carry 9 entries and
+  // write into cells[2..10], which shifted every value one column left (the
+  // battery percentage landed under "Wifi Usage (MB)") and silently dropped
+  // gsm80PctRaw into a non-existent 11th cell. Battery values must render in
+  // the battery column and a date must never appear in Section 2.3.
+  const ROW = {
+    aliasRaw: '(REG 1) LAMP_DEV1',
+    batteryLevelRaw: '85',
+    wifiCurrentRaw: '308',
+    wifiPrevRaw: '37.85',
+    wifiComparisonRaw: '>',
+    gsmCurrentRaw: '0.24',
+    gsmPrevRaw: '150',
+    gsmComparisonRaw: '<',
+    gsm80PctRaw: 'O',
+  };
+
+  it('maps each value to its own header column (no off-by-one shift)', () => {
+    const { doc } = fresh();
+    s23.inject(doc, [device(1)], [ROW]);
+    const texts = dataCellTexts(doc, 0);
+    // cells[0]=No, cells[1]=Alias, cells[2..9]=the 8 value columns.
+    expect(texts.length).toBe(10);
+    expect(texts[0]).toBe('1');
+    expect(texts[1]).toBe('(REG 1) LAMP_DEV1');
+    expect(texts[2]).toBe('85');       // Last Checked Battery Level (%)
+    expect(texts[3]).toBe('308');      // Wifi Usage (MB)
+    expect(texts[4]).toBe('37.85');    // Wifi Usage (MB) P-1
+    expect(texts[5]).toBe('>');        // Compiring Usage Wifi
+    expect(texts[6]).toBe('0.24');     // GSM Usage (MB)
+    expect(texts[7]).toBe('150');      // GSM Usage (MB) P-1
+    expect(texts[8]).toBe('<');        // Compiring Usage GSM
+    expect(texts[9]).toBe('O');        // GSM 80% dari Maximum Quota (GB)
+  });
+
+  it('renders the entered battery percentage verbatim (85 and 65)', () => {
+    for (const value of ['85', '65']) {
+      const { doc } = fresh();
+      s23.inject(doc, [device(1)], [{ ...ROW, batteryLevelRaw: value }]);
+      expect(dataCellTexts(doc, 0)[2]).toBe(value);
+    }
+  });
+
+  it('never writes a date into Section 2.3', () => {
+    const { doc } = fresh();
+    s23.inject(doc, [device(1)], [ROW]);
+    for (const row of dataRows(doc)) {
+      for (const c of tpl.getLogicalCells(row)) {
+        expect(cellText(c)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+      }
+    }
+  });
+
+  it('does not overwrite battery with another field value', () => {
+    const { doc } = fresh();
+    // Distinct sentinel per column: any shift is visible immediately.
+    s23.inject(doc, [device(1)], [{
+      ...ROW,
+      batteryLevelRaw: '11', wifiCurrentRaw: '22', wifiPrevRaw: '33',
+      gsmCurrentRaw: '44', gsmPrevRaw: '55',
+    }]);
+    const texts = dataCellTexts(doc, 0);
+    expect(texts[2]).toBe('11');
+    expect(texts[3]).toBe('22');
+    expect(texts[4]).toBe('33');
+    expect(texts[6]).toBe('44');
+    expect(texts[7]).toBe('55');
+  });
+
+  it('clears the battery column when no value is supplied (no leftover token)', () => {
+    const { doc } = fresh();
+    s23.inject(doc, [device(1)], [{ ...ROW, batteryLevelRaw: null }]);
+    expect(dataCellTexts(doc, 0)[2]).toBe('');
   });
 });

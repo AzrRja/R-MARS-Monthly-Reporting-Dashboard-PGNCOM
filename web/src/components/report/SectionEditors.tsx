@@ -160,7 +160,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
   const get = (r: any, k: string) => {
     const key = `${r.reportDeviceId}:${k}`;
     if (key in draft) return draft[key];
-    if (k === "lastCheckedRaw") return toInputDate(r[k]);
     return r[k] ?? "";
   };
   const set = (r: any, k: string, v: string) => {
@@ -180,9 +179,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
           <details key={r.reportDeviceId} className="border rounded p-3">
             <summary className="cursor-pointer text-sm font-medium">{r.aliasRaw}</summary>
             <div className="mt-2 grid grid-cols-2 md:grid-cols-3 gap-2">
-              <label className={labelCls}>Last Checked (date)
-                <input aria-label={`Last Checked ${r.aliasRaw}`} type="date" className={inputCls}
-                  disabled={!canEdit} value={get(r, "lastCheckedRaw")} onChange={e => set(r, "lastCheckedRaw", e.target.value)} /></label>
               {MGMT_NUMERIC.map(([k, label, range]) => (
                 <label key={k} className={labelCls}>{label}
                   <input aria-label={`${label} ${r.aliasRaw}`} type="number" min={(range as any).min} max={(range as any).max} step="any" inputMode="decimal" className={inputCls}
@@ -206,7 +202,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
             </div>
             {canEdit && <div className="mt-2"><Button size="sm" disabled={saving || rowInvalid(r)} onClick={() => {
               const dto: Record<string, string | null> = {};
-              dto.lastCheckedRaw = get(r, "lastCheckedRaw") || null;
               for (const [k] of MGMT_NUMERIC) dto[k] = get(r, k) === "" ? null : String(get(r, k));
               for (const [k] of MGMT_COMPARATORS) dto[k] = get(r, k) || null;
               dto.gsm80PctRaw = get(r, "gsm80PctRaw") || null;

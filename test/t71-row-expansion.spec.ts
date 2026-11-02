@@ -64,11 +64,11 @@ function injectAll(doc: Document, devices: any[], opts?: { durations?: (number |
   })() : null;
   const hasAny = opts?.durations ? opts.durations.some(v => v != null) : false;
   s22.inject(doc, devices as any, durRows as any, hasAny ? total : null);
-  s23.inject(doc, devices as any, devices.map(d => ({
-    aliasRaw: d.aliasRaw, lastCheckedRaw: null, batteryLevelRaw: null,
-    wifiCurrentRaw: null, wifiPrevRaw: null, wifiComparisonRaw: null,
-    gsmCurrentRaw: null, gsmPrevRaw: null, gsmComparisonRaw: null, gsm80PctRaw: null,
-  })));
+    s23.inject(doc, devices as any, devices.map(d => ({
+      aliasRaw: d.aliasRaw, batteryLevelRaw: null,
+      wifiCurrentRaw: null, wifiPrevRaw: null, wifiComparisonRaw: null,
+      gsmCurrentRaw: null, gsmPrevRaw: null, gsmComparisonRaw: null, gsm80PctRaw: null,
+    })));
   s24.inject(doc, devices as any, devices.map((d, i) => ({
     aliasRaw: d.aliasRaw,
     softwareOs: opts?.mixed24 && i === 0 ? 'O' : null,

@@ -39,7 +39,6 @@ const s22Rows = devices.map((d, i) => ({
 
 const s23Rows = devices.map((d, i) => ({
   aliasRaw: d.aliasRaw,
-  lastCheckedRaw: '2026-09-1' + i,
   batteryLevelRaw: `${80 + i}`,
   wifiCurrentRaw: `${600 + i}`,
   wifiPrevRaw: `${500 + i}`,

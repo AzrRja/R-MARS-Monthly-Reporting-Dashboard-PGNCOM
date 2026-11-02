@@ -59,7 +59,6 @@ export type CallActivityRow = {
 export type DeviceManagementRow = {
   reportDeviceId: string;
   aliasRaw: string;
-  lastCheckedRaw: string | null;
   batteryLevelRaw: string | null;
   wifiCurrentRaw: string | null;
   wifiPrevRaw: string | null;

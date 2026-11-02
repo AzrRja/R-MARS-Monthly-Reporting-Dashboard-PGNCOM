@@ -75,7 +75,7 @@ export class ReportGeneratorService {
       displayValue: r.displayValue ?? r.rawDuration ?? null,
     })), secs['2.2_call_activities']?.totals?.totalRaw ?? null);
     this.s23.inject(docBefore, reportDevices, secs['2.3_device_managements']?.rows?.map((r: any) => ({
-      aliasRaw: r.aliasRaw, lastCheckedRaw: r.lastCheckedRaw, batteryLevelRaw: r.batteryLevelRaw,
+      aliasRaw: r.aliasRaw, batteryLevelRaw: r.batteryLevelRaw,
       wifiCurrentRaw: r.wifiCurrentRaw, wifiPrevRaw: r.wifiPrevRaw, wifiComparisonRaw: r.wifiComparisonRaw,
       gsmCurrentRaw: r.gsmCurrentRaw, gsmPrevRaw: r.gsmPrevRaw, gsmComparisonRaw: r.gsmComparisonRaw,
       gsm80PctRaw: r.gsm80PctRaw,

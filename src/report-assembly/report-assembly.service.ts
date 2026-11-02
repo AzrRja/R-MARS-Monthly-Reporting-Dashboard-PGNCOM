@@ -130,7 +130,6 @@ export class ReportAssemblyService {
         return {
           reportDeviceId: d.id,
           aliasRaw: d.aliasRaw,
-          lastCheckedRaw: fmtDate(e?.lastCheckedRaw ?? null) ?? e?.lastCheckedRaw ?? null,
           batteryLevelRaw: e?.batteryLevelRaw ?? null,
           wifiCurrentRaw: e?.wifiCurrentRaw ?? null,
           wifiPrevRaw: e?.wifiPrevRaw ?? null,
