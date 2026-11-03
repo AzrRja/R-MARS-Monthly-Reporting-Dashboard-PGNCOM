@@ -110,8 +110,11 @@ export class ReportDataService {
 
   async upsertDeviceManagement(reportId: string, reportDeviceId: string, dto: Record<string, string | null | undefined>, actor?: AuthActor, meta?: Meta) {
     await this.reportDevice(reportId, reportDeviceId);
-    if (!isDateString((dto.lastCheckedRaw as string) ?? null)) throw new BadRequestException({ code: 'INVALID_DATE', message: 'lastCheckedRaw must be YYYY-MM-DD or empty' });
-    const fields = ['lastCheckedRaw', 'batteryLevelRaw', 'wifiCurrentRaw', 'wifiPrevRaw', 'wifiComparisonRaw', 'gsmCurrentRaw', 'gsmPrevRaw', 'gsmComparisonRaw', 'gsm80PctRaw'] as const;
+    // lastCheckedRaw is legacy-only: Section 2.3 no longer renders the "Last Checked"
+    // date field, so it is deliberately not written here. Writing it would clear a value
+    // stored by an older client. The column stays in schema.prisma, and legacy payloads
+    // are still format-checked by DeviceManagementDto (@Matches DATE_RE) at the API boundary.
+    const fields = ['batteryLevelRaw', 'wifiCurrentRaw', 'wifiPrevRaw', 'wifiComparisonRaw', 'gsmCurrentRaw', 'gsmPrevRaw', 'gsmComparisonRaw', 'gsm80PctRaw'] as const;
     for (const f of fields) {
       const v = dto[f];
       if (v != null && typeof v !== 'string') throw new BadRequestException({ code: 'INVALID_VALUE', message: `${f} must be string or null` });

@@ -188,6 +188,8 @@ describe('PLAN T — Report data entry (Section 2 manual input)', () => {
     expect(saved.gsmComparisonRaw).toBe('<');
     expect(saved.gsm80PctRaw).toBe('O');
     expect(saved.wifiPrevRaw).toBe('37.85');
+    // lastCheckedRaw is legacy-only: it is accepted but never persisted by this path.
+    expect(store.deviceManagementEntry.find((r) => r.reportDeviceId === 'rd1')?.lastCheckedRaw).toBeUndefined();
     const assembly = new ReportAssemblyService(fakePrisma(store) as any);
     const data = await assembly.assemble('r1');
     const row = data.sections['2.3_device_managements'].rows.find((r) => r.reportDeviceId === 'rd1');
@@ -200,6 +202,52 @@ describe('PLAN T — Report data entry (Section 2 manual input)', () => {
     await expect(s.upsertDeviceManagement('r1', 'rd1', { gsmCurrentRaw: '>150' }, ACTOR)).rejects.toThrow();
     await expect(s.upsertDeviceManagement('r1', 'rd1', { batteryLevelRaw: '120' }, ACTOR)).rejects.toThrow();
     await expect(s.upsertDeviceManagement('r1', 'rd1', { gsm80PctRaw: 'cek' }, ACTOR)).rejects.toThrow();
+  });
+
+  test('2.3: legacy lastCheckedRaw is preserved, never cleared or re-written', async () => {
+    const store = makeStore();
+    // Seed a row as an older client would have left it: a stored Last Checked date.
+    store.deviceManagementEntry.push({
+      id: 'm-legacy', reportId: 'r1', reportDeviceId: 'rd1',
+      lastCheckedRaw: '2026-08-31', batteryLevelRaw: '40',
+      wifiCurrentRaw: null, wifiPrevRaw: null, wifiComparisonRaw: null,
+      gsmCurrentRaw: null, gsmPrevRaw: null, gsmComparisonRaw: null, gsm80PctRaw: null,
+    });
+    const s = svc(store);
+
+    // Save without lastCheckedRaw, exactly as the current Section 2.3 form does.
+    const saved = await s.upsertDeviceManagement('r1', 'rd1', {
+      batteryLevelRaw: '85', wifiCurrentRaw: '308', wifiPrevRaw: '37.85',
+      wifiComparisonRaw: '>', gsmCurrentRaw: '0.24', gsmPrevRaw: '150',
+      gsmComparisonRaw: '<', gsm80PctRaw: 'O',
+    }, ACTOR);
+
+    expect(saved.lastCheckedRaw).toBe('2026-08-31');
+    expect(saved.batteryLevelRaw).toBe('85');
+    const stored = store.deviceManagementEntry.find((r) => r.reportDeviceId === 'rd1');
+    expect(stored?.lastCheckedRaw).toBe('2026-08-31');
+
+    // A legacy payload still carrying the date must also leave it untouched.
+    const legacySave = await s.upsertDeviceManagement('r1', 'rd1', {
+      lastCheckedRaw: '2026-09-10', batteryLevelRaw: '65', wifiCurrentRaw: '308', wifiPrevRaw: '37.85',
+      wifiComparisonRaw: '>', gsmCurrentRaw: '0.24', gsmPrevRaw: '150',
+      gsmComparisonRaw: '<', gsm80PctRaw: 'O',
+    }, ACTOR);
+    expect(legacySave.lastCheckedRaw).toBe('2026-08-31');
+    expect(legacySave.batteryLevelRaw).toBe('65');
+
+    // The date must not surface in report output for Section 2.3.
+    const assembly = new ReportAssemblyService(fakePrisma(store) as any);
+    const data = await assembly.assemble('r1');
+    const row = data.sections['2.3_device_managements'].rows.find((r) => r.reportDeviceId === 'rd1');
+    expect(row?.batteryLevelRaw).toBe('65');
+    expect(Object.keys(row ?? {})).not.toContain('lastCheckedRaw');
+
+    // Other management fields still save correctly.
+    expect(stored?.wifiComparisonRaw).toBe('>');
+    expect(stored?.gsmComparisonRaw).toBe('<');
+    expect(stored?.gsm80PctRaw).toBe('O');
+    expect(stored?.wifiPrevRaw).toBe('37.85');
   });
 
   test('2.4: O/N select, switch, mutual exclusion, blank default', async () => {
