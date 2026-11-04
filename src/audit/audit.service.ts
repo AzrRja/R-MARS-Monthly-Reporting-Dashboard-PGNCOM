@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { AUDIT_ACTIONS, AuditActionName } from './audit-actions';
+import { AUDIT_SKIP_DEFAULT, AUDIT_TAKE_DEFAULT, AUDIT_TAKE_MAX } from './dto/audit-log-query.dto';
 
 export type AuditRecordInput = {
   actorUserId: string;
@@ -108,14 +109,34 @@ export class AuditService {
     return null;
   }
 
+  private parseFilterDate(value: string, field: 'from' | 'to'): Date {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`${field} must be a valid date`);
+    }
+    return parsed;
+  }
+
+  private resolvePagination(take: number | undefined, skip: number | undefined): { take: number; skip: number } {
+    const resolvedTake = take ?? AUDIT_TAKE_DEFAULT;
+    const resolvedSkip = skip ?? AUDIT_SKIP_DEFAULT;
+    if (!Number.isInteger(resolvedTake) || resolvedTake < 1) {
+      throw new BadRequestException('take must be an integer of at least 1');
+    }
+    if (!Number.isInteger(resolvedSkip) || resolvedSkip < 0) {
+      throw new BadRequestException('skip must be a non-negative integer');
+    }
+    return { take: Math.min(resolvedTake, AUDIT_TAKE_MAX), skip: resolvedSkip };
+  }
+
   private buildFilterWhere(query: { actorUserId?: string; action?: string; entityType?: string; entityId?: string; from?: string; to?: string }): Prisma.Sql {
     const conditions: Prisma.Sql[] = [Prisma.sql`1=1`];
     if (query.actorUserId) conditions.push(Prisma.sql`al.actor_user_id = ${query.actorUserId}`);
     if (query.action) conditions.push(Prisma.sql`al.action = ${query.action}`);
     if (query.entityType) conditions.push(Prisma.sql`al.entity_type = ${query.entityType}`);
     if (query.entityId) conditions.push(Prisma.sql`al.entity_id = ${query.entityId}`);
-    if (query.from) conditions.push(Prisma.sql`al.created_at >= ${new Date(query.from)}`);
-    if (query.to) conditions.push(Prisma.sql`al.created_at <= ${new Date(query.to)}`);
+    if (query.from) conditions.push(Prisma.sql`al.created_at >= ${this.parseFilterDate(query.from, 'from')}`);
+    if (query.to) conditions.push(Prisma.sql`al.created_at <= ${this.parseFilterDate(query.to, 'to')}`);
     return Prisma.join(conditions, ' AND ');
   }
 
@@ -133,8 +154,7 @@ export class AuditService {
 
   async list(query: { actorUserId?: string; action?: string; entityType?: string; entityId?: string; from?: string; to?: string; take?: number; skip?: number }, user?: UserContext) {
     const baseWhere = this.buildFilterWhere(query);
-    const take = Math.min(Math.max(query.take ?? 50, 1), 200);
-    const skip = Math.max(query.skip ?? 0, 0);
+    const { take, skip } = this.resolvePagination(query.take, query.skip);
 
     if (this.isAdmin(user)) {
       const [items, totalResult] = await Promise.all([

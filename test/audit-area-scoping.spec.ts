@@ -1,5 +1,22 @@
-import { NotFoundException } from '@nestjs/common';
+jest.mock('@nestjs/passport', () => ({
+  AuthGuard: () =>
+    class {
+      canActivate() {
+        return true;
+      }
+    },
+}));
+
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { AuditController } from '../src/audit/audit.controller';
 import { AuditService } from '../src/audit/audit.service';
+import { AuditLogQueryDto, AUDIT_TAKE_DEFAULT, AUDIT_TAKE_MAX } from '../src/audit/dto/audit-log-query.dto';
+import { ROLES_KEY } from '../src/auth/roles.decorator';
+import { RolesGuard } from '../src/auth/roles.guard';
+import { AreaGuard } from '../src/devices/area.guard';
 
 type AuditRow = { id: string; actorUserId: string; actorRole: string; action: string; entityType: string; entityId: string; metadata: string | null; createdAt: Date };
 type ReportRow = { id: string; area: string };
@@ -119,12 +136,20 @@ function makeFakePrisma(opts: { audits: AuditRow[]; reports: ReportRow[]; import
           if (['REPORT_VALIDATED','REPORT_GENERATED','REPORT_ARCHIVED','IMPORT_PREVIEW','IMPORT_EXECUTED','IMPORT_REUSED','CONFLICT_DETECTED','CONFLICT_RESOLVED','REPORT_SECTION_UPDATED','REPORT_EVIDENCE_UPLOADED','REPORT_EVIDENCE_REPLACED','REPORT_EVIDENCE_DELETED'].includes(v)) query.action = v;
           else if (['Report','ImportLog','ImportPreview','ConflictRecord','ReportEvidence'].includes(v)) query.entityType = v;
           else if (/^[A-Z]{3,12}$/.test(v) && !['AND','NOT','SET','ASC','DESC','NULL','CASE','WHEN','THEN','ELSE','END','FROM','JOIN','WHERE','SELECT','ORDER','LIMIT','OFFSET','UPPER','COALESCE','IN','ON','AS','INTO','LEFT','RIGHT','INNER','OUTER'].includes(v)) areaCodes.push(v);
+          else if (opts.audits.some(a => a.entityId === v)) query.entityId = v;
         }
-        if (v instanceof Date) { if (rawSql.includes('>=')) query.from = v.toISOString(); else if (rawSql.includes('<=')) query.to = v.toISOString(); }
         if (typeof v === 'number') {
           if (takeVal === undefined && rawSql.includes('LIMIT')) takeVal = v;
           else if (skipVal === undefined && rawSql.includes('OFFSET')) skipVal = v;
         }
+      }
+
+      const dateVals = allVals.filter(v => v instanceof Date) as Date[];
+      if (dateVals.length > 0) {
+        const hasFrom = sqlContains(stringsOrSql, 'created_at >=') || sqlContains(restValues, 'created_at >=');
+        const hasTo = sqlContains(stringsOrSql, 'created_at <=') || sqlContains(restValues, 'created_at <=');
+        if (hasFrom) query.from = dateVals[0].toISOString();
+        if (hasTo) query.to = dateVals[dateVals.length - 1].toISOString();
       }
 
       let items = filterAudits(query);
@@ -301,6 +326,235 @@ describe('Audit Log Area Scoping', () => {
     it('PIC with BENGKULU allowedAreas cannot retrieve records', async () => {
       const svc = makeService();
       await expect(svc.findOne('a1', { role: 'PIC', allowedAreas: ['BENGKULU'] })).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('filter and area scoping are combined', () => {
+    it('action filter is combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const result = await svc.list({ action: 'REPORT_VALIDATED' }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(result.items.map((i: any) => i.id)).toEqual(['a1']);
+      expect(result.total).toBe(1);
+    });
+
+    it('PIC cannot use a filter to reach another area records', async () => {
+      const svc = makeService();
+      const result = await svc.list({ action: 'REPORT_GENERATED' }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(result.items).toHaveLength(0);
+      expect(result.total).toBe(0);
+    });
+
+    it('entityType filter is combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const result = await svc.list({ entityType: 'Report' }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(result.items.map((i: any) => i.id)).toEqual(['a1']);
+      expect(result.total).toBe(1);
+    });
+
+    it('entityId filter is combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const own = await svc.list({ entityId: 'r-lamp' }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(own.total).toBe(1);
+      const other = await svc.list({ entityId: 'r-med' }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(other.total).toBe(0);
+      expect(other.items).toHaveLength(0);
+    });
+
+    it('from-date filter is combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const result = await svc.list({ from: now.toISOString() }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(result.items.map((i: any) => i.id)).toEqual(['a1']);
+      expect(result.total).toBe(1);
+    });
+
+    it('to-date filter is combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const result = await svc.list({ to: now.toISOString() }, { role: 'PIC', allowedAreas: ['LAMPUNG'] });
+      expect(result.total).toBe(4);
+    });
+
+    it('from and to date filters are combined with the PIC area restriction', async () => {
+      const svc = makeService();
+      const result = await svc.list(
+        { from: new Date(now.getTime() - 6000).toISOString(), to: now.toISOString() },
+        { role: 'PIC', allowedAreas: ['LAMPUNG'] },
+      );
+      expect(result.total).toBe(4);
+    });
+
+    it('a narrow date range excludes records outside both bounds', async () => {
+      const svc = makeService();
+      const result = await svc.list(
+        { from: new Date(now.getTime() - 1000).toISOString(), to: new Date(now.getTime() - 1000).toISOString() },
+        { role: 'PIC', allowedAreas: ['LAMPUNG'] },
+      );
+      expect(result.total).toBe(0);
+    });
+
+    it('from-date filter narrows results for ADMIN', async () => {
+      const svc = makeService();
+      const result = await svc.list({ from: now.toISOString() }, { role: 'ADMIN' });
+      expect(result.items.map((i: any) => i.id)).toEqual(['a1']);
+      expect(result.total).toBe(1);
+    });
+
+    it('ADMIN is not area restricted by the same filter', async () => {
+      const svc = makeService();
+      const result = await svc.list({ action: 'REPORT_GENERATED' }, { role: 'ADMIN' });
+      expect(result.items.map((i: any) => i.id)).toEqual(['a2']);
+    });
+  });
+
+  describe('VIEWER access control', () => {
+    it('list and findOne are restricted to ADMIN and PIC', () => {
+      const reflector = new Reflector();
+      expect(reflector.get<string[]>(ROLES_KEY, AuditController.prototype.list)).toEqual(['ADMIN', 'PIC']);
+      expect(reflector.get<string[]>(ROLES_KEY, AuditController.prototype.findOne)).toEqual(['ADMIN', 'PIC']);
+    });
+
+    it('audit routes register guards in the order JwtAuthGuard, RolesGuard, AreaGuard', () => {
+      const guards = Reflect.getMetadata('__guards__', AuditController) as unknown[] | undefined;
+      expect(Array.isArray(guards)).toBe(true);
+      expect(guards?.length).toBe(3);
+      expect(guards?.[1]).toBe(RolesGuard);
+      expect(guards?.[2]).toBe(AreaGuard);
+    });
+
+    it('RolesGuard rejects VIEWER and allows ADMIN and PIC', () => {
+      const reflector = new Reflector();
+      jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key: any) => (key === ROLES_KEY ? ['ADMIN', 'PIC'] : undefined));
+      const guard = new RolesGuard(reflector);
+      const ctx = (role: string) =>
+        ({
+          getHandler: () => ({}),
+          getClass: () => ({}),
+          switchToHttp: () => ({ getRequest: () => ({ user: { role } }) }),
+        }) as any;
+
+      expect(() => guard.canActivate(ctx('VIEWER'))).toThrow(ForbiddenException);
+      expect(guard.canActivate(ctx('ADMIN'))).toBe(true);
+      expect(guard.canActivate(ctx('PIC'))).toBe(true);
+    });
+
+    it('service-level scoping applies to every non-ADMIN role, while VIEWER is denied by the route guard', async () => {
+      const svc = makeService();
+      const viewer = await svc.list({}, { role: 'VIEWER', allowedAreas: ['LAMPUNG'] });
+      expect(viewer.items.map((i: any) => i.id)).toEqual(['a1', 'a4', 'a5', 'a6']);
+      const withoutAreas = await svc.list({}, { role: 'VIEWER', allowedAreas: [] });
+      expect(withoutAreas.items).toHaveLength(0);
+      expect(withoutAreas.total).toBe(0);
+    });
+  });
+
+  describe('audit query DTO validation', () => {
+    async function errorsFor(payload: Record<string, unknown>) {
+      return validate(plainToInstance(AuditLogQueryDto, payload));
+    }
+
+    it('accepts a fully specified valid query', async () => {
+      const errors = await errorsFor({
+        actorUserId: 'u1',
+        action: 'REPORT_VALIDATED',
+        entityType: 'Report',
+        entityId: 'r-lamp',
+        from: '2026-08-21',
+        to: '2026-09-20T23:59:59.000Z',
+        take: '50',
+        skip: '0',
+      });
+      expect(errors).toHaveLength(0);
+    });
+
+    it('accepts an empty query', async () => {
+      expect(await errorsFor({})).toHaveLength(0);
+    });
+
+    it('converts pagination strings to numbers', () => {
+      const dto = plainToInstance(AuditLogQueryDto, { take: '25', skip: '75' });
+      expect(dto.take).toBe(25);
+      expect(dto.skip).toBe(75);
+    });
+
+    it('leaves omitted pagination undefined so defaults apply', () => {
+      const dto = plainToInstance(AuditLogQueryDto, {});
+      expect(dto.take).toBeUndefined();
+      expect(dto.skip).toBeUndefined();
+    });
+
+    it.each(['abc', 'NaN', '-1', '0', '10.5', '201', ''])('rejects invalid take value %p', async (bad) => {
+      const errors = await errorsFor({ take: bad });
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.some((e) => e.property === 'take')).toBe(true);
+    });
+
+    it.each(['abc', 'NaN', '-1', '0.5', ''])('rejects invalid skip value %p', async (bad) => {
+      const errors = await errorsFor({ skip: bad });
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.some((e) => e.property === 'skip')).toBe(true);
+    });
+
+    it.each(['not-a-date', '2026-13-45', '9999999999', 'abc', ''])('rejects invalid from value %p', async (bad) => {
+      const errors = await errorsFor({ from: bad });
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.some((e) => e.property === 'from')).toBe(true);
+    });
+
+    it.each(['not-a-date', '2026-13-45', '9999999999', 'abc', ''])('rejects invalid to value %p', async (bad) => {
+      const errors = await errorsFor({ to: bad });
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.some((e) => e.property === 'to')).toBe(true);
+    });
+
+    it.each(['2026-08-21', '2026-08-21T00:00:00Z', '2026-08-21T10:30:00+07:00', '2026-08-21T10:30:00'])(
+      'accepts valid from value %p',
+      async (good) => {
+        expect(await errorsFor({ from: good })).toHaveLength(0);
+      },
+    );
+
+    it('rejects oversized filter values', async () => {
+      const errors = await errorsFor({ entityId: 'x'.repeat(200) });
+      expect(errors.some((e) => e.property === 'entityId')).toBe(true);
+    });
+  });
+
+  describe('audit service rejects invalid query values before touching the database', () => {
+    it('rejects an unparsable from date with 400', async () => {
+      const svc = makeService();
+      await expect(svc.list({ from: 'not-a-date' }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects an unparsable to date with 400', async () => {
+      const svc = makeService();
+      await expect(svc.list({ to: 'not-a-date' }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects non-integer or negative pagination with 400', async () => {
+      const svc = makeService();
+      await expect(svc.list({ take: 0 }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+      await expect(svc.list({ take: -5 }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+      await expect(svc.list({ take: 10.5 }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+      await expect(svc.list({ skip: -1 }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+      await expect(svc.list({ skip: 2.5 }, { role: 'ADMIN' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('clamps an oversized take to the documented maximum', async () => {
+      const svc = makeService();
+      const result = await svc.list({ take: 5000 }, { role: 'ADMIN' });
+      expect(result.take).toBe(AUDIT_TAKE_MAX);
+    });
+
+    it('applies the documented defaults when pagination is omitted', async () => {
+      const svc = makeService();
+      const result = await svc.list({}, { role: 'ADMIN' });
+      expect(result.take).toBe(AUDIT_TAKE_DEFAULT);
+      expect(result.skip).toBe(0);
+    });
+
+    it('preserves the existing lenient date semantics for calendar rollover values', async () => {
+      const svc = makeService();
+      const result = await svc.list({ from: '2026-02-30' }, { role: 'ADMIN' });
+      expect(result.total).toBeGreaterThan(0);
     });
   });
 });
