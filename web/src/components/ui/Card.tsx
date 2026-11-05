@@ -1,4 +1,30 @@
 import { cn } from "@/lib/utils";
-export function Card({className, ...props}: React.HTMLAttributes<HTMLDivElement>){ return <div className={cn("rounded-lg border bg-white shadow-sm", className)} {...props} />; }
-export function CardHeader({className, ...props}: React.HTMLAttributes<HTMLDivElement>){ return <div className={cn("p-4 border-b", className)} {...props} />; }
-export function CardContent({className, ...props}: React.HTMLAttributes<HTMLDivElement>){ return <div className={cn("p-4", className)} {...props} />; }
+
+export function Card({ className, interactive, ...props }: React.HTMLAttributes<HTMLDivElement> & { interactive?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "rounded-xl border border-slate-200/80 bg-white shadow-[var(--shadow-card)] transition-shadow duration-200",
+        interactive && "hover:shadow-[var(--shadow-raised)] hover:border-slate-300/80",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("border-b border-slate-100 px-4 py-3.5", className)} {...props} />;
+}
+
+export function CardContent({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("p-4", className)} {...props} />;
+}
+
+export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  return <h2 className={cn("text-sm font-semibold text-slate-900", className)} {...props} />;
+}
+
+export function CardDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
+  return <p className={cn("text-xs text-slate-500", className)} {...props} />;
+}

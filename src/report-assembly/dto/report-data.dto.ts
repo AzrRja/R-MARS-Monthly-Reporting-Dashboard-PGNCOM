@@ -59,7 +59,6 @@ export type CallActivityRow = {
 export type DeviceManagementRow = {
   reportDeviceId: string;
   aliasRaw: string;
-  lastCheckedRaw: string | null;
   batteryLevelRaw: string | null;
   wifiCurrentRaw: string | null;
   wifiPrevRaw: string | null;
@@ -102,11 +101,14 @@ export type EvidenceRow = {
   batteryRef: string | null;
   wlanRef: string | null;
   gsmRef: string | null;
+  batteryRefs: (string | null)[];
+  wlanRefs: (string | null)[];
+  gsmRefs: (string | null)[];
 };
 
 export type ExternalReferences = {
   sharepoint: { url: string | null; displayName: string | null; sourceType: string; externalGuid: string | null };
-  permit: { id: string; fileName: string; objectKey: string; mimeType: string } | null;
+  permit: { id: string; fileName: string; mimeType: string } | null;
 };
 
 export type ReportDataContract = {

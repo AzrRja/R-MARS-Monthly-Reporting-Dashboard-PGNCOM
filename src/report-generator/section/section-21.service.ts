@@ -1,15 +1,28 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type S21Row = { aliasRaw: string; plannedCurrent: string | null; realizedCurrent: string | null; description: string | null; plannedNext: string | null };
 
+/** Snapshot field this section reads; callers may pass the full device record. */
+export type S21Device = { aliasRaw: string };
+
 @Injectable()
 export class Section21Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, reportDevices: any[], rows?: S21Row[]) {
+  inject(doc: Document, reportDevices: S21Device[], rows?: S21Row[]) {
     const t2 = this.tpl.findTableBySignature(doc, 7, 14);
     if (!t2) throw new Error('T2 Section 2.1 not found by signature gridCols7 rows14');
+    // R-01-7: the master header carries a typo ("Jawal") in column 6 while
+    // every other column/section heading uses "Jadwal". Corrected explicitly
+    // (not silently) so the report reads consistently.
+    const headerTr = Array.from(t2.childNodes).find((n) => n.nodeName === 'w:tr') as Element | undefined;
+    if (headerTr) {
+      const hCells = this.tpl.getLogicalCells(headerTr);
+      if (hCells[6] && this.tpl.headerCellLabel(hCells[6]).includes('Jawal')) {
+        this.tpl.setHeaderCellLabel(hCells[6], 'Jadwal Rencana Periode Berikutnya');
+      }
+    }
     // T.7.1: expand beyond the 13-row baseline when the snapshot is larger
     // (e.g. MEDAN 30). Fewer devices keep surplus-clear behavior below.
     const dataRows = this.tpl.ensureDataRows(t2, 1, 0, Math.max(reportDevices.length, 1));

@@ -29,7 +29,7 @@ async function run() {
   const report = await reportsService.create(dto);
   console.log(`Created report: ${report.id}`);
   
-  await reportsService.snapshotReport(report.id);
+  await reportsService.snapshotReportInternal(report.id);
   console.log(`Snapshotted report: ${report.id}`);
   
   const genResult = await workflow.generateReport(report.id, ACTOR);

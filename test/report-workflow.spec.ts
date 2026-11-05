@@ -1,5 +1,6 @@
 import { ReportValidationService } from '../src/reports/report-validation.service';
 import { ReportWorkflowService } from '../src/reports/report-workflow.service';
+import { GotenbergClient } from '../src/reports/gotenberg.client';
 import { ReportAssemblyService } from '../src/report-assembly/report-assembly.service';
 
 function fakePrisma(devices: any[], report: any, files: any[] = []) {
@@ -9,7 +10,7 @@ function fakePrisma(devices: any[], report: any, files: any[] = []) {
     serialNumberRaw: d.serialNumber, subscribeNumberRaw: d.subscribeNumber, gsmNumberRaw: d.gsmNumber,
     imei1Raw: d.imei1, imei2Raw: d.imei2, locationRaw: d.location, radioTypeRaw: d.radioType,
     groupingChannelRaw: null, snapshotAt: new Date('2026-09-20'),
-  })) };
+  })), auditRows: [] as any[] };
   return {
     report: {
       findUnique: async ({ where }: any) => {
@@ -49,6 +50,22 @@ function fakePrisma(devices: any[], report: any, files: any[] = []) {
         return d;
       },
     },
+    // Section 2.1-2.7 period data. Empty by default: the DOCX reuse gate
+    // fingerprints every one of these tables, so the mock must expose them.
+    preventiveScheduleEntry: { findMany: async () => [] },
+    callDurationEntry: { findMany: async () => [] },
+    deviceManagementEntry: { findMany: async () => [] },
+    preventiveInspectionEntry: { findMany: async () => [] },
+    correctiveMaintenanceEntry: { findMany: async () => [] },
+    reportScheduleLink: { findUnique: async () => null },
+    reportEvidence: { findMany: async () => [] },
+    permitAttachment: { findMany: async () => [] },
+    auditLog: {
+      findMany: async ({ where }: any) => store.auditRows
+        .filter(r => r.entityType === where.entityType && r.entityId === where.entityId && r.action === where.action)
+        .slice()
+        .reverse(),
+    },
     _store: store,
   } as any;
 }
@@ -60,6 +77,21 @@ function makeDevices() {
     serialNumber: `23N07A003${5+i}`, subscribeNumber: sub, gsmNumber: `0811812793${String(6+i).padStart(2,'0')}`,
     imei1: null, imei2: null, location: 'Lampung', radioType: 'PNC460 UL',
   }));
+}
+
+/**
+ * Record the audit row that the generation which produced `fileId` would have
+ * written. Without it the reuse gate fails closed ("no fingerprint on record")
+ * and a pre-seeded artifact is regenerated instead of reused.
+ */
+async function seedFingerprintAuditRow(prisma: any, workflow: any, reportId: string, fileId: string) {
+  const report = await prisma.report.findUnique({ where: { id: reportId } });
+  const contentFingerprint = await workflow.computeContentFingerprint(reportId, report);
+  prisma._store.auditRows.push({
+    entityType: 'Report', entityId: reportId, action: 'REPORT_GENERATED',
+    metadata: JSON.stringify({ reportFileId: fileId, contentFingerprint }),
+    createdAt: new Date(),
+  });
 }
 
 describe('Plan K — Report Workflow & API Contract', () => {
@@ -147,7 +179,7 @@ describe('Plan K — Report Workflow & API Contract', () => {
     const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} as any }) } as any;
     const fakeGen = { generateReportDocx: async () => ({ outPath: 'generated/test.docx', sourceHash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', generatedHash: 'abc123', reportFileId: 'rf1', validation: { passed: true } }) } as any;
     const fakeAssembly = { assemble: validationService['assembly'].assemble } as any;
-    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen);
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen, new GotenbergClient());
     prisma.reportFile.create = async ({ data }: any) => ({ id: 'rf1', ...data, createdAt: new Date() });
     const res = await (workflow as any).doGenerate('rK1');
     expect(res.reportFile || res.sourceHash).toBeDefined();
@@ -172,12 +204,13 @@ describe('Plan K — Report Workflow & API Contract', () => {
     const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} }) } as any;
     const fakeGen = { generateReportDocx: jest.fn(async () => ({ outPath: 'gen.docx', sourceHash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', generatedHash: 'abc', reportFileId: 'rf1', validation: { passed: true } })) } as any;
     const fakeAssembly = { assemble: (validationService as any).assembly.assemble } as any;
-    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen);
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen, new GotenbergClient());
     const fsSync = require('fs');
     const tmpPath = 'C:/R-MARS/generated/test_idempotent.docx';
     fsSync.mkdirSync('C:/R-MARS/generated', { recursive: true });
     fsSync.writeFileSync(tmpPath, 'dummy');
     prisma.reportFile.findMany = async () => [{ id: 'rf1', reportId: 'rK1', fileName: '_v1.docx', objectKey: tmpPath, templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', fileSize: 100, createdAt: new Date() }];
+    await seedFingerprintAuditRow(prisma, workflow, 'rK1', 'rf1');
     const r1 = await (workflow as any).doGenerate('rK1');
     expect(r1.reused).toBe(true);
     try { fsSync.unlinkSync(tmpPath); } catch {}
@@ -199,7 +232,7 @@ describe('Plan K — Report Workflow & API Contract', () => {
     const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} }) } as any;
     const fakeGenFail = { generateReportDocx: async () => ({ outPath: 'gen.docx', sourceHash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', generatedHash: 'abc', reportFileId: null, validation: { post: { passed: false } } }) } as any;
     const fakeAssembly = { assemble: (validationService as any).assembly.assemble } as any;
-    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGenFail);
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGenFail, new GotenbergClient());
     await expect((workflow as any).doGenerate('rK1')).rejects.toThrow();
     const r = await prisma.report.findUnique({ where: { id: 'rK1' } });
     expect(r.status).not.toBe('GENERATED');
@@ -210,7 +243,7 @@ describe('Plan K — Report Workflow & API Contract', () => {
     let callCount = 0;
     const slowGen = { generateReportDocx: async () => { callCount++; await new Promise(r => setTimeout(r, 100)); return { outPath: 'gen.docx', sourceHash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', generatedHash: 'abc', reportFileId: 'rf1', validation: { passed: true } }; } } as any;
     const fakeAssembly = { assemble: (validationService as any).assembly.assemble } as any;
-    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, slowGen);
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, slowGen, new GotenbergClient());
     prisma.reportFile.findMany = async () => [];
     const p1 = workflow.generateReport('rK1');
     const p2 = workflow.generateReport('rK1');
@@ -244,5 +277,85 @@ describe('Plan K — Report Workflow & API Contract', () => {
     const isOriginal = snapDevices.some((d: any) => d.aliasRaw === original);
     expect(isOriginal).toBe(true);
     dev.aliasRaw = original;
+  });
+
+  it('17. fresh generation response omits objectKey/outPath (behavioral)', async () => {
+    const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} as any }) } as any;
+    const fakeGen = { generateReportDocx: jest.fn(async () => ({ outPath: 'C:/R-MARS/generated/secret_abs_path.docx', sourceHash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', generatedHash: 'abc123', reportFileId: 'rf1', validation: { passed: true } })) } as any;
+    const fakeAssembly = { assemble: (validationService as any).assembly.assemble } as any;
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen, new GotenbergClient());
+    prisma.reportFile.findMany = async () => [];
+    prisma.reportFile.findUnique = async () => ({
+      id: 'rf1', reportId: 'rK1', fileType: 'DOCX', fileName: 'rK1_v1.docx',
+      objectKey: 'C:/R-MARS/generated/secret_abs_path.docx',
+      templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c',
+      fileSize: 4242, createdAt: new Date('2026-09-20T00:00:00Z'),
+    });
+
+    const res = await (workflow as any).doGenerate('rK1');
+
+    expect(fakeGen.generateReportDocx).toHaveBeenCalled();
+    expect(res.reused).toBe(false);
+    expect(res.reportFile).not.toBeNull();
+    // Internal storage metadata must never reach the response.
+    expect((res.reportFile as any).objectKey).toBeUndefined();
+    expect((res.reportFile as any).outPath).toBeUndefined();
+    expect((res as any).objectKey).toBeUndefined();
+    expect((res as any).outPath).toBeUndefined();
+    // Exact public contract for reportFile.
+    expect(Object.keys(res.reportFile).sort()).toEqual(['createdAt', 'fileName', 'fileSize', 'fileType', 'id', 'templateVersion']);
+    // Exact public contract for the whole response.
+    expect(Object.keys(res).sort()).toEqual(['generatedHash', 'reportFile', 'reportId', 'reportVersion', 'reused', 'sourceHash', 'status', 'validation']);
+    expect(res.reportFile.id).toBe('rf1');
+    expect(res.sourceHash).toBe('8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c');
+  });
+
+  it('18. reused-file generation response omits objectKey/outPath (behavioral)', async () => {
+    const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} as any }) } as any;
+    const fakeGen = { generateReportDocx: jest.fn() } as any;
+    const fakeAssembly = { assemble: (validationService as any).assembly.assemble } as any;
+    // Mock storage so no real file is written for the reuse check.
+    const fakeStorage = { exists: async () => true, read: async () => Buffer.from('x'), save: async () => 'k', delete: async () => {} } as any;
+    const workflow = new ReportWorkflowService(prisma, validationService, fakeAssembly, fakeTpl, fakeGen, new GotenbergClient(), undefined, fakeStorage);
+    prisma.reportFile.findMany = async () => [{
+      id: 'rf1', reportId: 'rK1', fileType: 'DOCX', fileName: 'rK1_v1.docx',
+      objectKey: 'C:/R-MARS/generated/secret_abs_path.docx',
+      templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c',
+      fileSize: 100, createdAt: new Date('2026-09-20T00:00:00Z'),
+    }];
+    await seedFingerprintAuditRow(prisma, workflow, 'rK1', 'rf1');
+
+    const res = await (workflow as any).doGenerate('rK1');
+
+    expect(res.reused).toBe(true);
+    // Reuse must not regenerate bytes.
+    expect(fakeGen.generateReportDocx).not.toHaveBeenCalled();
+    expect(res.reportFile).not.toBeNull();
+    expect((res.reportFile as any).objectKey).toBeUndefined();
+    expect((res.reportFile as any).outPath).toBeUndefined();
+    expect((res as any).objectKey).toBeUndefined();
+    expect((res as any).outPath).toBeUndefined();
+    expect(Object.keys(res.reportFile).sort()).toEqual(['createdAt', 'fileName', 'fileSize', 'fileType', 'id', 'templateVersion']);
+    expect(Object.keys(res).sort()).toEqual(['generatedHash', 'reportFile', 'reportId', 'reportVersion', 'reused', 'sourceHash', 'status', 'validation']);
+    expect(res.reportFile.id).toBe('rf1');
+  });
+
+  it('19. getFiles response omits objectKey (behavioral)', async () => {
+    const row = {
+      id: 'rf1', reportId: 'rK1', fileType: 'DOCX', fileName: 'rK1_v1.docx',
+      objectKey: 'C:/R-MARS/generated/secret_abs_path.docx',
+      templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c',
+      fileSize: 100, createdAt: new Date('2026-09-20T00:00:00Z'),
+    };
+    // Honor Prisma `select` exactly as the real client does, so the assertion
+    // reflects what the database would actually return.
+    prisma.reportFile.findMany = async ({ select }: any = {}) =>
+      select ? [Object.fromEntries(Object.keys(select).map(k => [k, (row as any)[k]]))] : [row];
+    const fakeTpl = { loadZip: () => ({ hash: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', zip: {} as any }) } as any;
+    const workflow = new ReportWorkflowService(prisma, validationService, {} as any, fakeTpl, {} as any, new GotenbergClient());
+    const files = await workflow.getFiles('rK1');
+    expect(files).toHaveLength(1);
+    expect((files[0] as any).objectKey).toBeUndefined();
+    expect(Object.keys(files[0]).sort()).toEqual(['createdAt', 'fileName', 'fileSize', 'fileType', 'id', 'reportId', 'templateVersion']);
   });
 });

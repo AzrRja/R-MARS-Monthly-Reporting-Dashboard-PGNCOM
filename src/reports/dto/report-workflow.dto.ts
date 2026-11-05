@@ -13,7 +13,7 @@ export class GenerateReportResponseDto {
   reportId!: string;
   status!: string;
   reused!: boolean;
-  reportFile!: { id: string; fileName: string; objectKey: string; fileType: string; templateVersion: string; fileSize: number | null; createdAt: string } | null;
+  reportFile!: { id: string; fileName: string; fileType: string; templateVersion: string; fileSize: number | null; createdAt: string } | null;
   sourceHash!: string;
   generatedHash!: string | null;
   validation!: { pre: any; post: any; fidelity: any };
@@ -40,7 +40,6 @@ export class ReportFileDto {
   reportId!: string;
   fileType!: string;
   fileName!: string;
-  objectKey!: string;
   templateVersion!: string;
   fileSize!: number | null;
   createdAt!: string;

@@ -10,6 +10,7 @@ build
 .env.*
 !.env.example
 !.env.prod.example
+!.env.test.example
 *.pem
 cookie.txt
 login.json
@@ -24,6 +25,9 @@ temp_docx/
 temp_docx_extract/
 chrome-profile/
 uat-shots/
+/artifacts/
+/screenshots/
+/Media/
 analysis-results.txt
 audit*.txt
 before-audit.txt
@@ -44,3 +48,6 @@ prisma/migrations/.tmp
 web/node_modules/
 web/.next/
 web/out/
+
+# opencode tooling: dependencies only; skills/ stays tracked
+.opencode/node_modules/

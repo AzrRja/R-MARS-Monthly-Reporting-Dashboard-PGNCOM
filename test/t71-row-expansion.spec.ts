@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { DocxTemplateService } from '../src/report-generator/docx-template.service';
 import { Section21Service } from '../src/report-generator/section/section-21.service';
 import { Section22Service } from '../src/report-generator/section/section-22.service';
@@ -8,6 +7,7 @@ import { Section25Service } from '../src/report-generator/section/section-25.ser
 import { Section27Service } from '../src/report-generator/section/section-27.service';
 import { DocxStructureValidator } from '../src/report-generator/validation/docx-structure.validator';
 import { DocxFidelityValidator } from '../src/report-generator/validation/docx-fidelity.validator';
+import type { Document, Element } from '@xmldom/xmldom';
 
 const tpl = new DocxTemplateService();
 const s21 = new Section21Service(tpl);
@@ -58,17 +58,17 @@ function injectAll(doc: Document, devices: any[], opts?: { durations?: (number |
     })() : null,
   }));
   const total = opts?.durations ? (() => {
-    const totalSecs = opts.durations!.reduce((a, v) => a + (v ?? 0), 0);
+    const totalSecs = opts.durations!.reduce((a: number, v) => a + (v ?? 0), 0);
     const h = Math.floor(totalSecs / 3600), m = Math.floor((totalSecs % 3600) / 60), s = totalSecs % 60;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   })() : null;
   const hasAny = opts?.durations ? opts.durations.some(v => v != null) : false;
   s22.inject(doc, devices as any, durRows as any, hasAny ? total : null);
-  s23.inject(doc, devices as any, devices.map(d => ({
-    aliasRaw: d.aliasRaw, lastCheckedRaw: null, batteryLevelRaw: null,
-    wifiCurrentRaw: null, wifiPrevRaw: null, wifiComparisonRaw: null,
-    gsmCurrentRaw: null, gsmPrevRaw: null, gsmComparisonRaw: null, gsm80PctRaw: null,
-  })));
+    s23.inject(doc, devices as any, devices.map(d => ({
+      aliasRaw: d.aliasRaw, batteryLevelRaw: null,
+      wifiCurrentRaw: null, wifiPrevRaw: null, wifiComparisonRaw: null,
+      gsmCurrentRaw: null, gsmPrevRaw: null, gsmComparisonRaw: null, gsm80PctRaw: null,
+    })));
   s24.inject(doc, devices as any, devices.map((d, i) => ({
     aliasRaw: d.aliasRaw,
     softwareOs: opts?.mixed24 && i === 0 ? 'O' : null,
@@ -79,7 +79,7 @@ function injectAll(doc: Document, devices: any[], opts?: { durations?: (number |
     hardwareCharge: opts?.mixed24 && i === 0 ? 'N' : null,
     systemModulation: opts?.mixed24 && i === 0 ? 'O' : null,
   })) as any);
-  s27.inject(doc, devices as any, devices.map(d => ({ aliasRaw: d.aliasRaw, battery: null, wlan: null, gsm: null })), undefined);
+  s27.inject(doc, devices as any, devices.map(d => ({ aliasRaw: d.aliasRaw, battery: [null, null], wlan: [null, null], gsm: [null, null] })), undefined);
 }
 
 function sdtIdsUnique(doc: Document): { total: number; unique: boolean } {
@@ -253,7 +253,7 @@ describe('T.7.1 — dynamic row expansion + no silent data loss', () => {
       'base64',
     );
     s27.inject(doc, devices as any,
-      devices.map(d => ({ aliasRaw: d.aliasRaw, battery: png, wlan: png, gsm: png })), zip);
+      devices.map(d => ({ aliasRaw: d.aliasRaw, battery: [png, null], wlan: [png, null], gsm: [png, null] })), zip);
 
     const t7 = table(doc, 5, 14);
     expect(allTrs(t7).length).toBe(14);

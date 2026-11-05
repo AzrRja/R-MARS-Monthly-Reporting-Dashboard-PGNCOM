@@ -1,5 +1,6 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import { XMLSerializer } from '@xmldom/xmldom';
+import type { Document, Element, Node as XmlNode } from '@xmldom/xmldom';
 export type FidelityCheck = { id: string; expected: string; actual: string; pass: boolean };
 
 @Injectable()
@@ -7,14 +8,25 @@ export class DocxFidelityValidator {
   validate(doc: Document, sourceHash: string, generatedHash: string): { passed: boolean; checks: FidelityCheck[] } {
     const checks: FidelityCheck[] = [];
     const add = (id: string, pass: boolean, expected: string, actual: string) => checks.push({ id, expected, actual, pass });
-    const docXml = new (require('@xmldom/xmldom').XMLSerializer)().serializeToString(doc);
+    // Boundary: callers pass an @xmldom/xmldom Document while this signature
+    // stays lib.dom `Document`. Both implement everything used here; only the
+    // serializer needs the xmldom node type.
+    const docXml = new XMLSerializer().serializeToString(doc as unknown as XmlNode);
+    // R-01-7: header reflow inserts <w:br/> inside some labels, so raw XML
+    // substring checks are invalid — compare on tag-stripped text instead.
+    const docText = docXml
+      .replace(/<w:br\s*\/>/g, '')
+      .replace(/<w:tab\s*\/>/g, ' ')
+      .replace(/<\/w:p>/g, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
 
     add('sourceHash', !!sourceHash, 'sha256 present', sourceHash.slice(0, 12));
     add('generatedHash', !!generatedHash && generatedHash !== sourceHash, 'different from source', generatedHash.slice(0, 12));
     add('source != generated', sourceHash !== generatedHash, 'different', sourceHash === generatedHash ? 'same' : 'different');
     add('no 0000175', !docXml.includes('0000175'), 'absent', docXml.includes('0000175') ? 'present' : 'absent');
-    add('Jawal preserved', docXml.includes('Jawal Rencana Periode Berikutnya'), 'present', docXml.includes('Jawal Rencana Periode Berikutnya') ? 'present' : 'missing');
-    add('Compiring preserved', docXml.includes('Compiring Usage Wifi'), 'present', docXml.includes('Compiring Usage Wifi') ? 'present' : 'missing');
+    add('Jadwal preserved', docText.includes('Jadwal Rencana Periode Berikutnya'), 'present', docText.includes('Jadwal Rencana Periode Berikutnya') ? 'present' : 'missing');
+    add('Compiring preserved', docText.includes('Compiring Usage Wifi'), 'present', docText.includes('Compiring Usage Wifi') ? 'present' : 'missing');
     const onCount = (docXml.match(/>O<\/w:t>/g) || []).length;
     const nCount = (docXml.match(/>N<\/w:t>/g) || []).length;
     add('O/N present', onCount >= 7 && nCount >= 7, '>=7 each', `O=${onCount} N=${nCount}`);

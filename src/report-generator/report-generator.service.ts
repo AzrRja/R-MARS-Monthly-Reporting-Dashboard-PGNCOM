@@ -1,8 +1,4 @@
-// @ts-nocheck
-import * as fs from 'fs';
-import * as path from 'path';
-import * as crypto from 'crypto';
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DocxTemplateService } from './docx-template.service';
 import { DocxStructureValidator } from './validation/docx-structure.validator';
@@ -14,10 +10,14 @@ import { Section24Service } from './section/section-24.service';
 import { Section25Service } from './section/section-25.service';
 import { Section26Service } from './section/section-26.service';
 import { Section27Service } from './section/section-27.service';
+import { PermitService } from './permit.service';
+import { ReportArtifactStore } from './report-artifact-store';
 import { ReportAssemblyService } from '../report-assembly/report-assembly.service';
 
 @Injectable()
 export class ReportGeneratorService {
+  private readonly logger = new Logger('ReportGenerator');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tpl: DocxTemplateService,
@@ -31,9 +31,13 @@ export class ReportGeneratorService {
     private readonly s26: Section26Service,
     private readonly s27: Section27Service,
     private readonly assembly: ReportAssemblyService,
+    /** Storage boundary: artifact naming, atomic publish, metadata, attachments. */
+    private readonly artifacts: ReportArtifactStore,
+    /** Permit handling is a required collaborator; a missing provider must fail at boot. */
+    private readonly permit: PermitService,
   ) {}
 
-  async generateReportDocx(reportId: string): Promise<{ outPath: string; sourceHash: string; generatedHash: string; reportFileId: string | null; validation: any }> {
+  async generateReportDocx(reportId: string): Promise<{ outPath: string; sourceHash: string; generatedHash: string; reportFileId: string | null; validation: any; reportVersion?: number; status?: string; generatedAt?: Date }> {
     const report = await this.prisma.report.findUnique({ where: { id: reportId } });
     if (!report) throw new BadRequestException('report not found');
     const reportDevices = await this.prisma.reportDevice.findMany({ where: { reportId }, orderBy: { subscribeNumberRaw: 'asc' } });
@@ -71,7 +75,7 @@ export class ReportGeneratorService {
       displayValue: r.displayValue ?? r.rawDuration ?? null,
     })), secs['2.2_call_activities']?.totals?.totalRaw ?? null);
     this.s23.inject(docBefore, reportDevices, secs['2.3_device_managements']?.rows?.map((r: any) => ({
-      aliasRaw: r.aliasRaw, lastCheckedRaw: r.lastCheckedRaw, batteryLevelRaw: r.batteryLevelRaw,
+      aliasRaw: r.aliasRaw, batteryLevelRaw: r.batteryLevelRaw,
       wifiCurrentRaw: r.wifiCurrentRaw, wifiPrevRaw: r.wifiPrevRaw, wifiComparisonRaw: r.wifiComparisonRaw,
       gsmCurrentRaw: r.gsmCurrentRaw, gsmPrevRaw: r.gsmPrevRaw, gsmComparisonRaw: r.gsmComparisonRaw,
       gsm80PctRaw: r.gsm80PctRaw,
@@ -86,42 +90,31 @@ export class ReportGeneratorService {
     }));
     this.s25.inject(docBefore, s25Rows && s25Rows.length > 0 ? s25Rows : []);
     this.s26.inject(docBefore, secs['2.6_schedule_realization']?.sharepoint?.url ?? null, secs['2.6_schedule_realization']?.sharepoint?.displayName ?? null, zip);
-    const evRows: { aliasRaw: string; battery: Buffer | null; wlan: Buffer | null; gsm: Buffer | null }[] = [];
-    try {
-      const evRecs: any[] = await (this.prisma as any).reportEvidence.findMany({ where: { reportId } });
-      const { LocalFileStorage } = await import('../storage/file-storage');
-      const storage = new LocalFileStorage();
-      for (const d of reportDevices as any[]) {
-        const slot: { aliasRaw: string; battery: Buffer | null; wlan: Buffer | null; gsm: Buffer | null } = { aliasRaw: d.aliasRaw, battery: null, wlan: null, gsm: null };
-        for (const rec of evRecs.filter(e => e.reportDeviceId === d.id)) {
-          try {
-            const buf = await storage.read(rec.objectKey);
-            if (rec.evidenceType === 'BATTERY') slot.battery = buf;
-            else if (rec.evidenceType === 'WLAN') slot.wlan = buf;
-            else if (rec.evidenceType === 'GSM') slot.gsm = buf;
-          } catch { /* missing bytes = cell left as-is */ }
-        }
-        evRows.push(slot);
-      }
-    } catch { /* evidence table unavailable = template art preserved */ }
+    const evRows = await this.artifacts.readEvidenceSlots(reportId, reportDevices as any[]);
     this.s27.inject(docBefore, reportDevices, evRows, zip);
+
+    // R-01-7 Task B/E: word-boundary header wrapping, minimal per-cell font
+    // shrink and one table font family. Runs after all section injections so
+    // the header rows are final, and before the trailing-spacer cleanup.
+    this.tpl.normalizeAllTableHeaders(docBefore);
+    this.tpl.applyTableTypography(docBefore);
 
     this.tpl.cleanPlaceholdersAndTrailingSpacers(docBefore);
 
-    const docXmlAfter = this.tpl.serializeDocXml(docBefore);
+    // R-01-7 Task D: permit is upload-only. The master template ships a
+    // pre-filled permit scan, so it must be stripped unless this report has an
+    // uploaded permit. Runs AFTER the trailing-spacer cleanup, which anchors on
+    // the last body-level drawing (the permit paragraph itself).
+    const permitPayloads = await this.artifacts.readPermits(reportId);
+    this.permit.apply(docBefore, zip, permitPayloads);
 
-    const outDir = path.join(process.cwd(), 'generated');
-    fs.mkdirSync(outDir, { recursive: true });
-    const safeArea = report.area.replace(/[^A-Za-z0-9]/g, '-');
-    const startStr = report.periodStart.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/\s+/g, '-');
-    const endStr = report.periodEnd.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/\s+/g, '-');
-    const fname = `R-MARS_REGION-I_${safeArea}_${startStr}_${endStr}_v${report.reportVersion}.docx`;
-    const outPath = path.join(outDir, fname);
+    const docXmlAfter = this.tpl.serializeDocXml(docBefore);
 
     zip.file('word/document.xml', docXmlAfter);
     const outBuf = (zip as any).generate({ type: 'nodebuffer' });
-    fs.writeFileSync(outPath, outBuf);
-    const generatedHash = crypto.createHash('sha256').update(outBuf).digest('hex');
+    // Atomic publish + hash live in the storage boundary; a partial write must
+    // never appear as a finished report file.
+    const { outPath, fileName, generatedHash } = await this.artifacts.writeArtifact(report, outBuf);
 
     const zip2 = new (require('pizzip') as any)(outBuf);
     const docXml2 = zip2.file('word/document.xml').asText();
@@ -129,22 +122,35 @@ export class ReportGeneratorService {
     const postValid = this.structValidator.validate(doc2);
     const fidelity = this.fidelityValidator.validate(doc2, sourceHash, generatedHash);
 
-    let reportFileId: string | null = null;
-    if (postValid.passed && fidelity.passed) {
-      const rf = await this.prisma.reportFile.create({
+    if (!postValid.passed || !fidelity.passed) {
+      try {
+        await this.artifacts.deleteArtifact(outPath);
+      } catch (cleanupError: unknown) {
+        const msg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+        this.logger.warn(`Failed to clean up artifact after validation failure: ${msg}`);
+      }
+      return { outPath, sourceHash, generatedHash, reportFileId: null, validation: { pre: preValid, post: postValid, fidelity } };
+    }
+
+    const txResult = await this.prisma.$transaction(async (tx) => {
+      const fileRow = await tx.reportFile.create({
         data: {
           reportId,
           fileType: 'DOCX',
-          fileName: fname,
+          fileName,
           objectKey: outPath,
           templateVersion: sourceHash,
           fileSize: outBuf.length,
         },
       });
-      reportFileId = rf.id;
-    }
+      const updatedReport = await tx.report.update({
+        where: { id: reportId },
+        data: { status: 'GENERATED' as never, generatedAt: new Date() },
+      });
+      return { reportFileId: fileRow.id, reportVersion: updatedReport.reportVersion, status: updatedReport.status, generatedAt: updatedReport.generatedAt };
+    });
 
-    return { outPath, sourceHash, generatedHash, reportFileId, validation: { pre: preValid, post: postValid, fidelity } };
+    return { outPath, sourceHash, generatedHash, reportFileId: txResult.reportFileId, validation: { pre: preValid, post: postValid, fidelity }, reportVersion: txResult.reportVersion, status: txResult.status, generatedAt: txResult.generatedAt ?? undefined };
   }
 }
 

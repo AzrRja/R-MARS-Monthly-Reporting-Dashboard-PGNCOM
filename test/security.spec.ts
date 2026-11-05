@@ -1,6 +1,9 @@
 import * as fs from 'fs';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
+import * as http from 'http';
+import express from 'express';
+import helmet from 'helmet';
 import { Reflector } from '@nestjs/core';
 import { RolesGuard } from '../src/auth/roles.guard';
 import { ROLES_KEY } from '../src/auth/roles.decorator';
@@ -12,8 +15,9 @@ import { CreateDeviceDto } from '../src/devices/dto/create-device.dto';
 import { CreatePermitAttachmentDto } from '../src/attachments/dto/create-attachment.dto';
 import { CreateImportLogDto } from '../src/imports/dto/import.dto';
 import { CreateReportFileDto } from '../src/report-files/dto/create-report-file.dto';
-import { SafeHttpFilter } from '../src/common/safe-http.filter';
+import { SafeHttpFilter, API_HELMET_OPTIONS, API_BODY_LIMIT } from '../src/common/safe-http.filter';
 import { ReportWorkflowService } from '../src/reports/report-workflow.service';
+import { GotenbergClient } from '../src/reports/gotenberg.client';
 
 function src(p: string): string {
   return fs.readFileSync(p, 'utf-8');
@@ -97,7 +101,7 @@ describe('PLAN N — Security (18 cases)', () => {
       reportFile: { findFirst: async ({ where }: any) => store.find((f) => f.id === where.id && f.reportId === where.reportId) || null, findMany: async () => [] },
       reportDevice: { findMany: async () => [] },
     } as any;
-    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any);
+    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any, new GotenbergClient());
     const ok = await svc.getFile('r1', 'f1');
     expect(ok.id).toBe('f1');
     await expect(svc.getFile('r1', 'f2')).rejects.toThrow();
@@ -110,11 +114,11 @@ describe('PLAN N — Security (18 cases)', () => {
       reportFile: { findFirst: async ({ where }: any) => (where.id === 'f1' && where.reportId === 'r1' ? file : null), findMany: async () => [] },
       reportDevice: { findMany: async () => [] },
     } as any;
-    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any);
+    const svc = new ReportWorkflowService(prisma, {} as any, {} as any, {} as any, {} as any, new GotenbergClient());
     await expect(svc.getFile('r1', '../../../etc/passwd')).rejects.toThrow();
     const rec = await svc.getFile('r1', 'f1');
-    expect(rec.objectKey).toBe('generated/R-MARS_r1_v1.docx');
-    expect(rec.objectKey).not.toContain('..');
+    expect((rec as any).objectKey).toBeUndefined();
+    expect(rec.id).toBe('f1');
     const wfSrc = src('src/reports/report-workflow.service.ts');
     expect(wfSrc).toContain('findFirst({ where: { id: fileId, reportId }');
     expect(wfSrc).not.toContain('req.query.path');
@@ -282,5 +286,284 @@ describe('PLAN N — Security (18 cases)', () => {
     const hash = await bcrypt.hash('secret123', 12);
     expect(hash).not.toContain('secret123');
     expect(await bcrypt.compare('secret123', hash)).toBe(true);
+  });
+
+  test('19. workflow generate response omits objectKey (reused path)', () => {
+    const wfSrc = src('src/reports/report-workflow.service.ts');
+    const reusedBlock = wfSrc.split('reused: true')[1]?.split('sourceHash: templateHash')[0] || '';
+    expect(reusedBlock).toContain('reportFile:');
+    expect(reusedBlock).not.toContain('objectKey');
+  });
+
+  test('20. workflow generate response omits objectKey (fresh path)', () => {
+    const wfSrc = src('src/reports/report-workflow.service.ts');
+    const freshBlock = wfSrc.split('reused: false')[1]?.split('sourceHash: result.sourceHash')[0] || '';
+    expect(freshBlock).toContain('reportFile:');
+    expect(freshBlock).not.toContain('objectKey');
+  });
+
+  test('21. GenerateReportResponseDto excludes objectKey', () => {
+    const dtoSrc = src('src/reports/dto/report-workflow.dto.ts');
+    const genClass = dtoSrc.split('class GenerateReportResponseDto')[1]?.split('class ')[0] || '';
+    expect(genClass).not.toContain('objectKey');
+  });
+
+  test('22. ReportFileDto excludes objectKey', () => {
+    const dtoSrc = src('src/reports/dto/report-workflow.dto.ts');
+    const fileClass = dtoSrc.split('class ReportFileDto')[1]?.split('}')[0] || '';
+    expect(fileClass).not.toContain('objectKey');
+  });
+
+  test('23. body-parser 413 (entity.too.large) mapped to clean 413, not 500', () => {
+    const filter = new SafeHttpFilter();
+    const json = jest.fn();
+    const status = jest.fn(() => ({ json }));
+    const host = { switchToHttp: () => ({ getResponse: () => ({ status }), getRequest: () => undefined }) } as any;
+    // Shape thrown by raw-body / body-parser before it reaches a controller.
+    const err: any = new Error('request entity too large');
+    err.type = 'entity.too.large';
+    err.status = 413;
+    err.statusCode = 413;
+    filter.catch(err, host);
+    const payload = json.mock.calls[0][0];
+    expect(payload.statusCode).toBe(413);
+    expect(payload.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(status).toHaveBeenCalledWith(413);
+  });
+
+  test('24. body-parser malformed JSON (400) mapped to clean 400, not 500', () => {
+    const filter = new SafeHttpFilter();
+    const json = jest.fn();
+    const status = jest.fn(() => ({ json }));
+    const host = { switchToHttp: () => ({ getResponse: () => ({ status }), getRequest: () => undefined }) } as any;
+    const err: any = new Error('Unexpected token in JSON');
+    err.type = 'entity.parse.failed';
+    err.status = 400;
+    filter.catch(err, host);
+    const payload = json.mock.calls[0][0];
+    expect(payload.statusCode).toBe(400);
+    expect(payload.code).toBe('BAD_REQUEST');
+    expect(status).toHaveBeenCalledWith(400);
+  });
+
+  test('25. unknown middleware status is not echoed (falls back to 500)', () => {
+    const filter = new SafeHttpFilter();
+    const json = jest.fn();
+    const status = jest.fn(() => ({ json }));
+    const host = { switchToHttp: () => ({ getResponse: () => ({ status }), getRequest: () => undefined }) } as any;
+    const err: any = new Error('weird');
+    err.status = 599;
+    filter.catch(err, host);
+    const payload = json.mock.calls[0][0];
+    expect(payload.statusCode).toBe(500);
+    expect(payload.code).toBe('INTERNAL_ERROR');
+  });
+
+  test('26. API Helmet sets a restrictive CSP, CORP, and JSON body limit', () => {
+    const mainSrc = src('src/main.ts');
+    // Wiring: the shared helmet policy and the shared body limit must both be used.
+    expect(mainSrc).toContain('helmet(API_HELMET_OPTIONS)');
+    expect(mainSrc).toContain('express.json({ limit: API_BODY_LIMIT })');
+    expect(mainSrc).toContain('express.urlencoded({ extended: false, limit: API_BODY_LIMIT })');
+    expect(mainSrc).not.toContain('contentSecurityPolicy: false');
+
+    // Policy: all five CSP directives, none of them relaxed.
+    const directives = (API_HELMET_OPTIONS.contentSecurityPolicy as { directives: Record<string, string[]> }).directives;
+    expect(directives['default-src']).toEqual(["'none'"]);
+    expect(directives['base-uri']).toEqual(["'none'"]);
+    expect(directives['frame-ancestors']).toEqual(["'none'"]);
+    expect(directives['form-action']).toEqual(["'none'"]);
+    expect(directives['object-src']).toEqual(["'none'"]);
+    expect((API_HELMET_OPTIONS.contentSecurityPolicy as { useDefaults?: boolean }).useDefaults).toBe(false);
+
+    // CORP pinned to same-site; COEP stays off so cross-origin assets still load.
+    expect(API_HELMET_OPTIONS.crossOriginResourcePolicy).toEqual({ policy: 'same-site' });
+    expect(API_HELMET_OPTIONS.crossOriginEmbedderPolicy).toBe(false);
+  });
+});
+
+/**
+ * HTTP BEHAVIORAL TESTS — real socket, real Express 5 middleware chain.
+ *
+ * These are deliberately separate from the unit tests above: they boot a minimal
+ * Express application that mirrors the middleware wiring in `src/main.ts`
+ * (helmet → body parsers → CORS → SafeHttpFilter) and talk to it over
+ * `app.listen(0)` on a dynamically allocated port.
+ *
+ * Scope limits, stated plainly:
+ * - Nest, Prisma, and the database are NOT involved. Nothing here connects to or
+ *   mutates the database, and no application server is started or stopped.
+ * - `src/main.ts` itself is not imported, because importing it would run
+ *   `bootstrap()` and open a database connection. The helmet policy and body
+ *   limit are imported from `safe-http.filter.ts`, which is side-effect free, so
+ *   the values under test are the same ones the HTTP stack is wired with.
+ * - This verifies the middleware chain, not the full Nest runtime.
+ */
+describe('HTTP behavioral — middleware chain over a real socket', () => {
+  const ALLOWED_ORIGIN = 'http://localhost:3000';
+  const BLOCKED_ORIGIN = 'http://evil.example';
+
+  /**
+   * `@nestjs/platform-express`'s ExpressAdapter.enableCors(options) is literally
+   * `this.use(cors(options))`, so this is the same middleware Nest registers —
+   * only without the Nest wrapper. `cors` is a transitive dependency and no
+   * @types/cors is installed, hence the require() + cast.
+   */
+  const cors = require('cors') as (options?: unknown) => express.RequestHandler;
+
+  let server: http.Server | undefined;
+  let baseUrl = '';
+
+  /** Mirrors the src/main.ts wiring without Nest, Prisma, or the database. */
+  function buildApp(): express.Express {
+    const app = express();
+    app.use(helmet(API_HELMET_OPTIONS));
+    app.use(express.json({ limit: API_BODY_LIMIT }));
+    app.use(express.urlencoded({ extended: false, limit: API_BODY_LIMIT }));
+    app.use(cors({
+      // Array form — exactly the shape src/main.ts builds from WEB_ORIGIN.
+      // A bare string would pin the header unconditionally (cors' "fixed
+      // origin" branch) and would NOT reject an unknown Origin.
+      origin: [ALLOWED_ORIGIN],
+      methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+      credentials: true,
+      exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
+    }));
+
+    app.get('/ok', (_req, res) => {
+      res.json({ ok: true });
+    });
+    app.post('/echo', (req, res) => {
+      res.json({ received: true, keys: Object.keys(req.body ?? {}) });
+    });
+    app.get('/boom', () => {
+      throw new Error('kaboom C:\\internal\\path\\service.ts:42 DATABASE_URL=postgres://u:p@h:5432/db');
+    });
+
+    // SafeHttpFilter, reached exactly as Nest reaches it.
+    app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      new SafeHttpFilter().catch(err, {
+        switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }),
+      } as any);
+    });
+
+    return app;
+  }
+
+  beforeAll(async () => {
+    server = http.createServer(buildApp());
+    await new Promise<void>((resolve, reject) => {
+      server!.once('error', reject);
+      server!.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = server!.address();
+    if (address === null || typeof address === 'string') throw new Error('expected a TCP address');
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => {
+      if (!server || !server.listening) {
+        resolve();
+        return;
+      }
+      server.close(() => resolve());
+      // Drop keep-alive sockets so close() cannot hang on an idle connection.
+      server.closeAllConnections?.();
+    });
+    server = undefined;
+  });
+
+  test('C1. Content-Security-Policy carries all five directives over the wire', async () => {
+    const res = await fetch(`${baseUrl}/ok`);
+    expect(res.status).toBe(200);
+    const csp = res.headers.get('content-security-policy');
+    expect(csp).not.toBeNull();
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("object-src 'none'");
+  });
+
+  test('C2. Cross-Origin-Resource-Policy is same-site', async () => {
+    const res = await fetch(`${baseUrl}/ok`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cross-origin-resource-policy')).toBe('same-site');
+  });
+
+  test('C3. CORS still allows the configured origin and rejects others', async () => {
+    const preflight = await fetch(`${baseUrl}/ok`, {
+      method: 'OPTIONS',
+      headers: { Origin: ALLOWED_ORIGIN, 'Access-Control-Request-Method': 'GET' },
+    });
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(ALLOWED_ORIGIN);
+    expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
+
+    const allowed = await fetch(`${baseUrl}/ok`, { headers: { Origin: ALLOWED_ORIGIN } });
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(ALLOWED_ORIGIN);
+
+    const blocked = await fetch(`${baseUrl}/ok`, { headers: { Origin: BLOCKED_ORIGIN } });
+    expect(blocked.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  test('C4. oversized JSON body returns 413 with a sanitized body', async () => {
+    const oversized = JSON.stringify({ data: 'x'.repeat(2 * 1024 * 1024) });
+    expect(oversized.length).toBeGreaterThan(1024 * 1024);
+    const res = await fetch(`${baseUrl}/echo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: oversized,
+    });
+    expect(res.status).toBe(413);
+    const payload = await res.json();
+    expect(payload).toEqual({
+      statusCode: 413,
+      code: 'PAYLOAD_TOO_LARGE',
+      message: 'Request body exceeds the allowed size limit',
+    });
+    expect(JSON.stringify(payload)).not.toContain('x'.repeat(64));
+    expect(JSON.stringify(payload)).not.toContain('stack');
+  });
+
+  test('C5. malformed JSON returns 400 with a sanitized body', async () => {
+    const res = await fetch(`${baseUrl}/echo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"broken":',
+    });
+    expect(res.status).toBe(400);
+    const payload = await res.json();
+    expect(payload).toEqual({
+      statusCode: 400,
+      code: 'BAD_REQUEST',
+      message: 'Malformed request body',
+    });
+    expect(JSON.stringify(payload)).not.toContain('broken');
+    expect(JSON.stringify(payload)).not.toContain('stack');
+  });
+
+  test('C6. an in-range body is accepted, proving the parsers still work', async () => {
+    const res = await fetch(`${baseUrl}/echo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ a: 1, b: 2 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true, keys: ['a', 'b'] });
+  });
+
+  test('C7. unexpected error returns 500 and leaks no internals', async () => {
+    const res = await fetch(`${baseUrl}/boom`);
+    expect(res.status).toBe(500);
+    const raw = await res.text();
+    expect(raw).not.toContain('kaboom');
+    expect(raw).not.toContain('DATABASE_URL');
+    expect(raw).not.toContain('postgres://');
+    expect(raw).not.toContain('C:\\internal');
+    expect(raw).not.toContain('service.ts:42');
+    expect(raw).not.toContain('at ');
+    const payload = JSON.parse(raw);
+    expect(payload).toEqual({ statusCode: 500, code: 'INTERNAL_ERROR', message: 'Internal server error' });
   });
 });

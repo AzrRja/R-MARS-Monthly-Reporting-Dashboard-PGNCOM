@@ -467,3 +467,23 @@ whether any external POC/radio API exists - which report sections are
 optional per area - final production hosting/storage environment
 
 Never invent answers to these questions.
+
+------------------------------------------------------------------------
+
+## 25. Project Skills (opencode)
+
+Reusable, project-specific guidance lives in `.opencode/skills/`. Load the
+matching skill before working in that area; do not duplicate its content here.
+
+| Skill | Load when |
+| --- | --- |
+| `rmars-architecture` | Starting any task; you need the module map, boundaries, invariants, or file locations |
+| `nestjs-backend` | Editing `src/` controllers, services, DTOs, guards, Prisma access, errors |
+| `nextjs-frontend` | Editing `web/` pages, components, API clients, forms, states, tokens |
+| `docx-pdf-generation` | Any report output work: template, OOXML, sections 2.1-2.7, evidence, permit, Gotenberg |
+| `database-storage` | Prisma queries/schema, transactions, `LocalFileStorage`, object keys, reconciliation |
+| `testing-quality` | Running/writing tests, comparing against baseline, DOCX/PDF regression checks |
+| `safe-refactoring` | Any behavior-preserving refactor: splitting services, deduplicating, removing `any` |
+
+Current refactoring baseline, findings, and the approved step order are recorded
+in `docs/REFACTORING_AUDIT.md`.

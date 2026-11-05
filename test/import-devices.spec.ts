@@ -360,4 +360,25 @@ describe('PLAN O — Import devices CSV (22 cases)', () => {
     expect(() => validateCsvUpload(multerFile('data.xlsx', 'PK-fake', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'))).toThrow();
     expect(sha256Bytes(Buffer.from('a'))).toHaveLength(64);
   });
+
+  test('schema: ImportLog supports nullable reportId (master imports)', async () => {
+    const store = makeStore();
+    const svc = new DeviceImportService(fakePrisma(store));
+    await svc.importDevices(realCsvFile());
+    expect(store.importLogs.length).toBeGreaterThan(0);
+    const masterImport = store.importLogs.find((l) => l.reportId === null);
+    expect(masterImport).toBeDefined();
+    expect(['SUCCESS', 'SUCCESS_WITH_CONFLICTS']).toContain(masterImport!.status);
+  });
+
+  test('schema: ImportLog query handles null reportId gracefully', async () => {
+    const store = makeStore();
+    const prisma = fakePrisma(store);
+    const svc = new DeviceImportService(prisma);
+    await svc.importDevices(realCsvFile());
+    const logs = await prisma.importLog.findMany();
+    expect(logs.length).toBeGreaterThan(0);
+    const withNullReport = logs.filter((l: any) => l.reportId === null);
+    expect(withNullReport.length).toBeGreaterThan(0);
+  });
 });

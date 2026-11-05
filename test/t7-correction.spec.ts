@@ -3,6 +3,7 @@ import { Section24Service } from '../src/report-generator/section/section-24.ser
 import { Section22Service } from '../src/report-generator/section/section-22.service';
 import { ReportDataService } from '../src/report-data/report-data.service';
 import { ReportsService } from '../src/reports/reports.service';
+import type { Document, Element } from '@xmldom/xmldom';
 
 const ACTOR = { userId: 'u-admin-1', role: 'ADMIN', username: 'admin' };
 

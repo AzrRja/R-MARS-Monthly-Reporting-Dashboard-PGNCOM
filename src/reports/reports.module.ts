@@ -8,10 +8,11 @@ import { ReportsController } from './reports.controller';
 import { ReportValidationService } from './report-validation.service';
 import { ReportWorkflowService } from './report-workflow.service';
 import { ReportWorkflowController } from './report-workflow.controller';
+import { GotenbergClient } from './gotenberg.client';
 
 @Module({
   imports: [ReportAssemblyModule, ReportGeneratorModule, AuditModule, StorageModule],
-  providers: [ReportsService, ReportValidationService, ReportWorkflowService],
+  providers: [ReportsService, ReportValidationService, ReportWorkflowService, GotenbergClient],
   controllers: [ReportsController, ReportWorkflowController],
   exports: [ReportsService, ReportValidationService, ReportWorkflowService],
 })

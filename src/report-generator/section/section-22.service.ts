@@ -1,13 +1,16 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type S22Row = { aliasRaw: string; subscribeNumber: string; displayValue: string | null };
 
+/** Snapshot fields this section reads; callers may pass the full device record. */
+export type S22Device = { aliasRaw: string; subscribeNumberRaw: string };
+
 @Injectable()
 export class Section22Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, reportDevices: any[], rows?: S22Row[], totalRaw?: string | null) {
+  inject(doc: Document, reportDevices: S22Device[], rows?: S22Row[], totalRaw?: string | null) {
     const t3 = this.tpl.findTableBySignature(doc, 4, 15);
     if (!t3) throw new Error('T3 Section 2.2 not found');
     // T.7.1: expand data rows beyond the 13-row baseline; footerRows=1 keeps

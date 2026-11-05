@@ -1,8 +1,8 @@
-// @ts-nocheck
 import { DocxTemplateService } from '../src/report-generator/docx-template.service';
 import { Section27Service } from '../src/report-generator/section/section-27.service';
 import { detectImageKind, imageDimensions } from '../src/report-data/evidence.util';
 import { XMLSerializer } from '@xmldom/xmldom';
+import type { Document, Element } from '@xmldom/xmldom';
 
 const tpl = new DocxTemplateService();
 const s27 = new Section27Service(tpl);
@@ -45,8 +45,10 @@ function cellXml(el: Element): string {
   return new XMLSerializer().serializeToString(el);
 }
 
-function evidenceRow(aliasRaw: string, b: Buffer | null, w: Buffer | null, g: Buffer | null) {
-  return { aliasRaw, battery: b, wlan: w, gsm: g };
+function evidenceRow(aliasRaw: string, b: Buffer | null, w: Buffer | null, g: Buffer | null,
+  b1: Buffer | null = null, w1: Buffer | null = null, g1: Buffer | null = null) {
+  // R-01-3: each category carries up to two slots [slot0, slot1].
+  return { aliasRaw, battery: [b, b1], wlan: [w, w1], gsm: [g, g1] };
 }
 
 function mediaParts(zip: any): string[] {
@@ -90,7 +92,7 @@ describe('KI-001 — Section 2.7 evidence image injection', () => {
     expect(rId).toBeTruthy();
     const target = relsXml(zip).match(new RegExp('Id="' + rId + '"[^>]*Target="([^"]+)"'));
     expect(target).toBeTruthy();
-    expect(zip.file('word/' + target[1])).toBeTruthy();
+    expect(zip.file('word/' + target![1])).toBeTruthy();
     expect(mediaParts(zip).length).toBe(beforeMedia + 1);
     expect(imageRelTargets(zip).length).toBe(beforeRels + 1);
   });
@@ -143,16 +145,16 @@ describe('KI-001 — Section 2.7 evidence image injection', () => {
     expect(cellXml(c0[2])).toContain('<w:drawing');
     expect(cellXml(c0[3])).not.toContain('<w:drawing');
     const rId0 = (/r:embed="([^"]+)"/.exec(cellXml(c0[2])) || [])[1];
-    const target0 = relsXml(zip).match(new RegExp('Id="' + rId0 + '"[^>]*Target="([^"]+)"'))[1];
-    expect(imageDimensions(Buffer.from(zip.file('word/' + target0).asUint8Array()), 'png')).toEqual({ width: 2, height: 2 });
+    const target0 = relsXml(zip).match(new RegExp('Id="' + rId0 + '"[^>]*Target="([^"]+)"'))![1];
+    expect(imageDimensions(Buffer.from(zip.file('word/' + target0)!.asUint8Array()), 'png')).toEqual({ width: 2, height: 2 });
 
     // Device 1: only WLAN slot has a drawing, with the 4x2 bytes.
     const c1 = tpl.getLogicalCells(trs[1]);
     expect(cellXml(c1[2])).not.toContain('<w:drawing');
     expect(cellXml(c1[3])).toContain('<w:drawing');
     const rId1 = (/r:embed="([^"]+)"/.exec(cellXml(c1[3])) || [])[1];
-    const target1 = relsXml(zip).match(new RegExp('Id="' + rId1 + '"[^>]*Target="([^"]+)"'))[1];
-    expect(imageDimensions(Buffer.from(zip.file('word/' + target1).asUint8Array()), 'png')).toEqual({ width: 4, height: 2 });
+    const target1 = relsXml(zip).match(new RegExp('Id="' + rId1 + '"[^>]*Target="([^"]+)"'))![1];
+    expect(imageDimensions(Buffer.from(zip.file('word/' + target1)!.asUint8Array()), 'png')).toEqual({ width: 4, height: 2 });
     expect(rId0).not.toBe(rId1);
   });
 
@@ -214,6 +216,21 @@ describe('KI-001 — Section 2.7 evidence image injection', () => {
     expect(nums).toEqual(devices.map((_, i) => String(i + 1)));
   });
 
+  test('R-01-3: two images in one category stack vertically (2 drawings, 1 cell)', () => {
+    const { zip, doc } = fresh();
+    const devices = mkDevices(1);
+    const beforeMedia = mediaParts(zip).length;
+    s27.inject(doc, devices, [evidenceRow(devices[0].aliasRaw, PNG_2x2, null, null, PNG_4x2, null, null)], zip);
+    const cell = tpl.getLogicalCells(dataTrs(t7Table(doc))[0])[2];
+    const xml = cellXml(cell);
+    expect((xml.match(/<w:drawing/g) || []).length).toBe(2);
+    expect(xml).toContain('<w:br');
+    expect(xml).not.toContain('{GAMBAR');
+    expect(mediaParts(zip).length).toBe(beforeMedia + 2);
+    const cys = [...xml.matchAll(/cy="(\d+)"/g)].map(m => Number(m[1]));
+    expect(cys.every(v => v <= 2.0 * 914400)).toBe(true);
+  });
+
   test('existing-anchor fallback still swaps media behind an anchor', () => {
     const devices = mkDevices(1);
     const { zip, doc } = fresh();
@@ -222,15 +239,15 @@ describe('KI-001 — Section 2.7 evidence image injection', () => {
     const mediaAfterFirst = mediaParts(zip).length;
     const cell = tpl.getLogicalCells(dataTrs(t7Table(doc))[0])[2];
     const rId = (/r:embed="([^"]+)"/.exec(cellXml(cell)) || [])[1];
-    const target = relsXml(zip).match(new RegExp('Id="' + rId + '"[^>]*Target="([^"]+)"'))[1];
+    const target = relsXml(zip).match(new RegExp('Id="' + rId + '"[^>]*Target="([^"]+)"'))![1];
     const partPath = 'word/' + target;
-    expect(imageDimensions(Buffer.from(zip.file(partPath).asUint8Array()), 'png')).toEqual({ width: 2, height: 2 });
+    expect(imageDimensions(Buffer.from(zip.file(partPath)!.asUint8Array()), 'png')).toEqual({ width: 2, height: 2 });
 
     // Second pass: same device, different bytes. Anchor now exists => swap path,
     // no new media part, and the bytes behind the anchor are replaced.
     s27.inject(doc, devices, [evidenceRow(devices[0].aliasRaw, PNG_4x2, null, null)], zip);
     expect(mediaParts(zip).length).toBe(mediaAfterFirst);
-    expect(imageDimensions(Buffer.from(zip.file(partPath).asUint8Array()), 'png')).toEqual({ width: 4, height: 2 });
+    expect(imageDimensions(Buffer.from(zip.file(partPath)!.asUint8Array()), 'png')).toEqual({ width: 4, height: 2 });
     // Cell still holds exactly one drawing and no token.
     const xml = cellXml(cell);
     expect(xml).toContain('<w:drawing');

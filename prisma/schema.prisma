@@ -48,6 +48,16 @@ enum AuditAction {
   REPORT_EVIDENCE_UPLOADED
   REPORT_EVIDENCE_REPLACED
   REPORT_EVIDENCE_DELETED
+  DEVICE_CONDITION_CHANGED
+  DEVICE_UPDATED
+}
+
+enum DeviceCondition {
+  BELUM_DIPERIKSA
+  BAIK
+  KURANG_BAIK
+  MAINTENANCE
+  SEDANG_DIPERBAIKI
 }
 
 // ── AREA MASTER — PLAN T.2 authoritative selectable areas ────────────────
@@ -115,10 +125,15 @@ model Device {
   gsmNumber       String?  @map("gsm_number") // STRING "08118…" or null — not unique (SIM swap)
   imei1           String?  @map("imei_1") // STRING "8647…" 15d or "-" raw (B04 KEEP RAW) — nullable, no unique
   imei2           String?  @map("imei_2") // "-" raw for VM580D/PNC360s single — B04 DEFER keeps raw STRING
+  condition       DeviceCondition @default(BELUM_DIPERIKSA) @map("condition")
+  maintenanceNotes String? @map("maintenance_notes") @db.Text
+  lastConditionUpdatedAt DateTime? @map("last_condition_updated_at")
+  lastConditionUpdatedBy String?  @map("last_condition_updated_by")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
   reportDevices ReportDevice[]
+  conditionHistory DeviceConditionHistory[]
 
   @@index([aliasRaw])
   @@index([subscribeNumber])
@@ -141,11 +156,13 @@ model ReportDevice {
   locationRaw         String   @map("location_raw")
   radioTypeRaw        String   @map("radio_type_raw")
   groupingChannelRaw  String?  @map("grouping_channel_raw") // denormalized "Operation 1, Lokal …" verbatim "SKU" (B11 DEFER, never SKU->SKUD)
+  conditionSnapshot   DeviceCondition? @map("condition_snapshot") // condition at snapshot time
+  maintenanceNotesSnapshot String? @map("maintenance_notes_snapshot") // notes at snapshot time
   snapshotAt          DateTime @default(now()) @map("snapshot_at")
   createdAt           DateTime @default(now()) @map("created_at")
 
   report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  device Device @relation(fields: [deviceId], references: [id])
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Restrict)
 
   scheduleEntries   PreventiveScheduleEntry[]
   callDurations     CallDurationEntry[]
@@ -192,7 +209,7 @@ model ImportLog {
   failed     Int      @default(0)
   createdAt  DateTime @default(now()) @map("created_at")
 
-  report          Report?         @relation(fields: [reportId], references: [id])
+  report          Report?         @relation(fields: [reportId], references: [id], onDelete: SetNull)
   conflictRecords ConflictRecord[]
 
   @@index([reportId])
@@ -364,6 +381,7 @@ model ReportEvidence {
   reportId       String   @map("report_id")
   reportDeviceId String   @map("report_device_id")
   evidenceType   String   @map("evidence_type") // BATTERY | WLAN | GSM
+  slotIndex      Int      @default(0) @map("slot_index") // 0 or 1 (max 2 images per category)
   fileName       String   @map("file_name")
   objectKey      String   @map("object_key")
   mimeType       String   @map("mime_type")
@@ -377,7 +395,7 @@ model ReportEvidence {
   reportDevice ReportDevice @relation(fields: [reportDeviceId], references: [id], onDelete: Cascade)
 
   @@index([reportId])
-  @@unique([reportId, reportDeviceId, evidenceType])
+  @@unique([reportId, reportDeviceId, evidenceType, slotIndex])
   @@map("report_evidences")
 }
 
@@ -414,5 +432,46 @@ model User {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  userAreas UserArea[]
+
   @@map("users")
+}
+
+// ── USER-AREA ASSIGNMENT — area-based access control ─────────────────────
+model UserArea {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  areaCode  String   @map("area_code") // matches Area.code e.g. LAMPUNG
+  grantedAt DateTime @default(now()) @map("granted_at")
+  grantedBy String?  @map("granted_by") // userId of admin who assigned
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, areaCode])
+  @@index([userId])
+  @@index([areaCode])
+  @@map("user_areas")
+}
+
+// ── DEVICE CONDITION HISTORY — audit trail for condition changes ─────────
+// onDelete: Restrict is deliberate. This table is the audit trail for every
+// device condition change (AGENTS §6: condition history is period/audit data,
+// not master data). With Cascade, deleting a device would silently destroy the
+// record of what its condition was and who changed it. `DevicesService.remove()`
+// blocks the delete with an explicit count instead — see
+// test/device-delete-guard.spec.ts.
+model DeviceConditionHistory {
+  id            String          @id @default(cuid())
+  deviceId      String          @map("device_id")
+  previousCondition DeviceCondition? @map("previous_condition")
+  newCondition  DeviceCondition @map("new_condition")
+  note          String?         @db.Text
+  changedBy     String          @map("changed_by") // userId
+  changedAt     DateTime        @default(now()) @map("changed_at")
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([deviceId])
+  @@index([changedBy])
+  @@map("device_condition_history")
 }

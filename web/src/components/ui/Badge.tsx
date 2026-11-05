@@ -16,5 +16,5 @@ const map: Record<string, string> = {
 };
 export function Badge({ status, className }: { status: string; className?: string }) {
   const cls = map[status] || "bg-slate-100 text-slate-700 border-slate-200";
-  return <span className={cn("inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium", cls, className)}>{status}</span>;
+  return <span className={cn("inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", cls, className)}>{status}</span>;
 }

@@ -1,41 +1,37 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { AreaGuard } from '../devices/area.guard';
 import { AuditService } from './audit.service';
+import { AuditLogQueryDto } from './dto/audit-log-query.dto';
 
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, AreaGuard)
 @Controller('audit-logs')
 export class AuditController {
   constructor(private readonly audit: AuditService) {}
 
   @Get()
   @Roles('ADMIN', 'PIC')
-  list(
-    @Query('actorUserId') actorUserId?: string,
-    @Query('action') action?: string,
-    @Query('entityType') entityType?: string,
-    @Query('entityId') entityId?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('take') take?: string,
-    @Query('skip') skip?: string,
-  ) {
-    return this.audit.list({
-      actorUserId,
-      action,
-      entityType,
-      entityId,
-      from,
-      to,
-      take: take ? Number(take) : undefined,
-      skip: skip ? Number(skip) : undefined,
-    });
+  list(@Query() query: AuditLogQueryDto, @Req() req: any) {
+    return this.audit.list(
+      {
+        actorUserId: query.actorUserId,
+        action: query.action,
+        entityType: query.entityType,
+        entityId: query.entityId,
+        from: query.from,
+        to: query.to,
+        take: query.take,
+        skip: query.skip,
+      },
+      req.user,
+    );
   }
 
   @Get(':id')
   @Roles('ADMIN', 'PIC')
-  findOne(@Param('id') id: string) {
-    return this.audit.findOne(id);
+  findOne(@Param('id') id: string, @Req() req: any) {
+    return this.audit.findOne(id, req.user);
   }
 }

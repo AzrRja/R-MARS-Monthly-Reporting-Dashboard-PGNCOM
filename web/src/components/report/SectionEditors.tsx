@@ -26,7 +26,7 @@ export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId
   const set = (r: any, k: string, v: string) => setDraft({ ...draft, [`${r.reportDeviceId}:${k}`]: v });
   return (
     <Card><CardHeader><h2 className="font-medium">Section 2.1 — Preventive Schedule</h2>
-      <p className="text-xs text-slate-500">Manual dates via picker. Alias read-only. Jawal preserved in DOCX.</p></CardHeader>
+      <p className="text-xs text-slate-500">Manual dates via picker. Alias read-only. Jadwal header (template typo corrected).</p></CardHeader>
       <CardContent className="space-y-3">
         {rows.map((r: any) => (
           <details key={r.reportDeviceId} className="border rounded p-3">
@@ -38,7 +38,7 @@ export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId
                 <input aria-label={`Realized current ${r.aliasRaw}`} type="date" className={inputCls} disabled={!canEdit} value={get(r, "realizedCurrent")} onChange={e => set(r, "realizedCurrent", e.target.value)} /></label>
               <label className={`${labelCls} md:col-span-2`}>Keterangan
                 <textarea aria-label={`Description ${r.aliasRaw}`} className={inputCls} rows={2} disabled={!canEdit} value={draft[`${r.reportDeviceId}:description`] ?? r.description ?? ""} onChange={e => set(r, "description", e.target.value)} /></label>
-              <label className={labelCls}>Jawal Rencana Periode Berikutnya
+              <label className={labelCls}>Jadwal Rencana Periode Berikutnya
                 <input aria-label={`Planned next ${r.aliasRaw}`} type="date" className={inputCls} disabled={!canEdit} value={get(r, "plannedNext")} onChange={e => set(r, "plannedNext", e.target.value)} /></label>
               {canEdit && <div><Button size="sm" disabled={saving} onClick={() => run(() => sectionApi.schedule(reportId, r.reportDeviceId, {
                 plannedCurrent: get(r, "plannedCurrent") || null,
@@ -160,7 +160,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
   const get = (r: any, k: string) => {
     const key = `${r.reportDeviceId}:${k}`;
     if (key in draft) return draft[key];
-    if (k === "lastCheckedRaw") return toInputDate(r[k]);
     return r[k] ?? "";
   };
   const set = (r: any, k: string, v: string) => {
@@ -180,9 +179,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
           <details key={r.reportDeviceId} className="border rounded p-3">
             <summary className="cursor-pointer text-sm font-medium">{r.aliasRaw}</summary>
             <div className="mt-2 grid grid-cols-2 md:grid-cols-3 gap-2">
-              <label className={labelCls}>Last Checked (date)
-                <input aria-label={`Last Checked ${r.aliasRaw}`} type="date" className={inputCls}
-                  disabled={!canEdit} value={get(r, "lastCheckedRaw")} onChange={e => set(r, "lastCheckedRaw", e.target.value)} /></label>
               {MGMT_NUMERIC.map(([k, label, range]) => (
                 <label key={k} className={labelCls}>{label}
                   <input aria-label={`${label} ${r.aliasRaw}`} type="number" min={(range as any).min} max={(range as any).max} step="any" inputMode="decimal" className={inputCls}
@@ -198,7 +194,7 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
                     <option value=">">&gt;</option>
                   </select></label>
               ))}
-              <label className={labelCls}>GSM 80% dari Maximum Quota GB
+              <label className={labelCls}>GSM 80% dari Maximum Quota (GB)
                 <select aria-label={`GSM 80% quota ${r.aliasRaw}`} className={inputCls}
                   disabled={!canEdit} value={get(r, "gsm80PctRaw")} onChange={e => set(r, "gsm80PctRaw", e.target.value)}>
                   {QUOTA_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -206,7 +202,6 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
             </div>
             {canEdit && <div className="mt-2"><Button size="sm" disabled={saving || rowInvalid(r)} onClick={() => {
               const dto: Record<string, string | null> = {};
-              dto.lastCheckedRaw = get(r, "lastCheckedRaw") || null;
               for (const [k] of MGMT_NUMERIC) dto[k] = get(r, k) === "" ? null : String(get(r, k));
               for (const [k] of MGMT_COMPARATORS) dto[k] = get(r, k) || null;
               dto.gsm80PctRaw = get(r, "gsm80PctRaw") || null;
@@ -284,7 +279,13 @@ export function Section25Editor({ reportId, rows, devices, canEdit, onSaved }: {
             <label className={labelCls}>Solusi
               <textarea aria-label="Corrective solution" className={inputCls} rows={2} value={form.solution} onChange={e => setForm({ ...form, solution: e.target.value })} /></label>
             <label className={labelCls}>Status (raw)
-              <input aria-label="Corrective status" className={inputCls} value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} /></label>
+              <select aria-label="Corrective status" className={inputCls} value={form.status} onChange={e => setForm({ ...form, status: e.target.value })}>
+                <option value="">—</option>
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS">IN_PROGRESS</option>
+                <option value="RESOLVED">RESOLVED</option>
+                <option value="CLOSED">CLOSED</option>
+              </select></label>
           </div>
           <Button size="sm" disabled={saving} onClick={() => run(() => sectionApi.correctiveCreate(reportId, {
             reportDeviceId: form.reportDeviceId || null, entryDate: form.entryDate || null,
@@ -310,36 +311,56 @@ export function Section26Editor({ reportId, link, canEdit, onSaved }: { reportId
   );
 }
 
-function EvidenceSlot({ reportId, device, slot, current, canEdit, saving, onUpload, onDelete }: {
-  reportId: string; device: any; slot: { type: string; label: string }; current: any; canEdit: boolean; saving: boolean;
-  onUpload: (file: File) => void; onDelete: () => void;
+function EvidenceSlotRow({ reportId, device, category, slotIndex, current, canEdit, saving, onUpload, onDelete }: {
+  reportId: string; device: any; category: { type: string; label: string }; slotIndex: number; current: any;
+  canEdit: boolean; saving: boolean; onUpload: (file: File) => void; onDelete: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const inputId = `ev-${device.reportDeviceId}-${slot.type}`;
+  const inputId = `ev-${device.reportDeviceId}-${category.type}-${slotIndex}`;
+  const label = `${category.label} ${slotIndex + 1}`;
   return (
-    <div className="border rounded p-2 space-y-2" aria-label={`${slot.label} evidence ${device.aliasRaw}`}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium">{slot.label}</span>
-        <Badge status={current ? current.evidenceType : "EMPTY"} />
-      </div>
+    <div className="flex items-center gap-2" aria-label={`${label} evidence ${device.aliasRaw}`}>
       {current ? (
-        <div className="flex items-center gap-2">
-          <img src={sectionApi.evidenceFileUrl(reportId, current.id)} alt={`${slot.label} ${device.aliasRaw}`} className="h-16 w-16 object-contain border rounded bg-white" loading="lazy" />
-          <span className="font-mono text-xs truncate max-w-[120px]">{current.fileName}</span>
-        </div>
+        <img src={sectionApi.evidenceFileUrl(reportId, current.id)} alt={`${label} ${device.aliasRaw}`} className="h-14 w-14 object-contain border rounded bg-white" loading="lazy" />
       ) : (
-        <div className="text-xs text-slate-500">Empty — cell stays blank in DOCX.</div>
+        <div className="h-14 w-14 grid place-items-center border rounded bg-slate-50 text-[10px] text-slate-400">Slot {slotIndex + 1}</div>
       )}
-      {canEdit && (
-        <div className="flex items-center gap-2">
-          <input id={inputId} aria-label={`${slot.type} file ${device.aliasRaw}`} type="file" accept="image/png,image/jpeg" className="text-xs max-w-[160px]"
-            onChange={e => setFile(e.target.files?.[0] ?? null)} />
-          <Button size="sm" disabled={saving || !file} onClick={() => { if (file) { onUpload(file); setFile(null); const el = document.getElementById(inputId) as HTMLInputElement | null; if (el) el.value = ""; } }}>
-            {current ? "Ganti" : "Upload Foto"}
-          </Button>
-          {current && <Button size="sm" variant="outline" disabled={saving} aria-label={`Delete ${slot.type} ${device.aliasRaw}`} onClick={onDelete}>Hapus</Button>}
-        </div>
-      )}
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="text-[10px] text-slate-500 truncate">{label}{current ? ` · ${current.fileName}` : " · empty"}</div>
+        {canEdit && (
+          <div className="flex items-center gap-1">
+            <input id={inputId} aria-label={`${category.type} slot ${slotIndex + 1} file ${device.aliasRaw}`} type="file" accept="image/png,image/jpeg" className="sr-only"
+              onChange={e => setFile(e.target.files?.[0] ?? null)} />
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => document.getElementById(inputId)?.click()}>
+              Choose File
+            </Button>
+            {file && <span className="text-xs text-slate-500 truncate max-w-[120px]">{file.name}</span>}
+            <Button size="sm" disabled={saving || !file} onClick={() => { if (file) { onUpload(file); setFile(null); const el = document.getElementById(inputId) as HTMLInputElement | null; if (el) el.value = ""; } }}>
+              {current ? "Ganti" : "Upload"}
+            </Button>
+            {current && <Button size="sm" variant="outline" disabled={saving} aria-label={`Delete ${category.type} slot ${slotIndex + 1} ${device.aliasRaw}`} onClick={onDelete}>Hapus</Button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EvidenceSlot({ reportId, device, category, currents, canEdit, saving, onUpload, onDelete }: {
+  reportId: string; device: any; category: { type: string; label: string }; currents: (any | null)[]; canEdit: boolean; saving: boolean;
+  onUpload: (file: File, slotIndex: number) => void; onDelete: (slotIndex: number) => void;
+}) {
+  const count = currents.filter(Boolean).length;
+  return (
+    <div className="border rounded p-2 space-y-2" aria-label={`${category.label} evidence ${device.aliasRaw}`}>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium">{category.label}</span>
+        <Badge status={count > 0 ? category.type : "EMPTY"} />
+      </div>
+      {[0, 1].map(si => (
+        <EvidenceSlotRow key={si} reportId={reportId} device={device} category={category} slotIndex={si} current={currents[si] ?? null}
+          canEdit={canEdit} saving={saving} onUpload={(f) => onUpload(f, si)} onDelete={() => onDelete(si)} />
+      ))}
     </div>
   );
 }
@@ -348,21 +369,22 @@ export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved
   devices = devices ?? [];
   evidences = evidences ?? [];
   const { saving, msg, run } = useSave();
-  const bySlot = (deviceId: string, type: string) => evidences!.find((e: any) => e.reportDeviceId === deviceId && e.evidenceType === type);
+  const bySlot = (deviceId: string, type: string, slotIndex: number) =>
+    evidences!.find((e: any) => e.reportDeviceId === deviceId && e.evidenceType === type && (e.slotIndex ?? 0) === slotIndex);
   return (
     <Card><CardHeader><h2 className="font-medium">Section 2.7 — Evidence Photos</h2>
-      <p className="text-xs text-slate-500">One independent slot per type per device. PNG/JPEG ≤5MB. Missing = empty cell.</p></CardHeader>
+      <p className="text-xs text-slate-500">Up to two images per type per device (2 slots). PNG/JPEG ≤5MB. Missing = empty cell.</p></CardHeader>
       <CardContent className="space-y-3">
         {devices.map((d: any) => (
           <details key={d.reportDeviceId} className="border rounded p-3">
             <summary className="cursor-pointer text-sm font-medium">{d.aliasRaw}</summary>
             <div className="mt-2 grid grid-cols-1 md:grid-cols-3 gap-2">
               {EVIDENCE_SLOTS.map(slot => {
-                const current = bySlot(d.reportDeviceId, slot.type);
+                const currents = [0, 1].map(si => bySlot(d.reportDeviceId, slot.type, si) ?? null);
                 return (
-                  <EvidenceSlot key={slot.type} reportId={reportId} device={d} slot={slot} current={current} canEdit={canEdit} saving={saving}
-                    onUpload={(file) => run(() => sectionApi.uploadEvidence(reportId, d.reportDeviceId, slot.type, file).then(onSaved), `${slot.type} saved`)}
-                    onDelete={() => current && run(() => sectionApi.deleteEvidence(reportId, current.id).then(onSaved), `${slot.type} deleted`)} />
+                  <EvidenceSlot key={slot.type} reportId={reportId} device={d} category={slot} currents={currents} canEdit={canEdit} saving={saving}
+                    onUpload={(file, si) => run(() => sectionApi.uploadEvidence(reportId, d.reportDeviceId, slot.type, file, si).then(onSaved), `${slot.type} slot ${si + 1} saved`)}
+                    onDelete={(si) => { const cur = currents[si]; if (cur) run(() => sectionApi.deleteEvidence(reportId, cur.id).then(onSaved), `${slot.type} slot ${si + 1} deleted`); }} />
                 );
               })}
             </div>

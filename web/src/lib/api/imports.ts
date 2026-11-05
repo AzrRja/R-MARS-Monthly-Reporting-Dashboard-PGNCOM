@@ -1,5 +1,5 @@
-import { apiFetch, API_BASE, toApiError } from "./client";
-import type { ImportLog, ConflictRecord, ReportFile, AuditLog } from "./types";
+import { apiFetch, API_BASE, toApiError, apiDownload } from "./client";
+import type { ImportLog, ConflictRecord, ReportFile, AuditLog, PermitAttachment } from "./types";
 
 export type DevicesPreview = {
   importId: string | null;
@@ -57,5 +57,23 @@ export const filesApi = {
   listByReport: (reportId: string) => apiFetch<ReportFile[]>(`/reports/${reportId}/files`),
 };
 export const attachmentsApi = {
-  listPermit: (reportId: string) => apiFetch<unknown[]>(`/attachments/permit?reportId=${reportId}`),
+  listPermit: (reportId: string) => apiFetch<PermitAttachment[]>(`/attachments/permit?reportId=${encodeURIComponent(reportId)}`),
+  // Multipart upload: must not set a JSON Content-Type, so raw fetch (like evidence upload).
+  uploadPermit: async (reportId: string, file: File): Promise<PermitAttachment> => {
+    const form = new FormData();
+    form.append("reportId", reportId);
+    form.append("file", file);
+    const res = await fetch(`${API_BASE.replace(/\/$/, "")}/attachments/permit`, {
+      method: "POST", body: form, credentials: "include", cache: "no-store",
+    });
+    if (!res.ok) throw toApiError(res, await res.text());
+    return res.json() as Promise<PermitAttachment>;
+  },
+  deletePermit: (id: string) =>
+    apiFetch<{ deleted: true; id: string }>(`/attachments/permit/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  // Server streamed download; reportId scopes the file to the report.
+  permitFileUrl: (reportId: string, id: string) =>
+    `${API_BASE.replace(/\/$/, "")}/attachments/permit/${encodeURIComponent(id)}/file?reportId=${encodeURIComponent(reportId)}`,
+  downloadPermit: (reportId: string, id: string) =>
+    apiDownload(`/attachments/permit/${encodeURIComponent(id)}/file?reportId=${encodeURIComponent(reportId)}`),
 };

@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { Injectable } from '@nestjs/common';
+import type { Document, Element } from '@xmldom/xmldom';
 import { DocxTemplateService } from '../docx-template.service';
 
 export type S24Row = {
@@ -23,10 +23,13 @@ const PARAMS: (keyof Omit<S24Row, 'aliasRaw'>)[] = [
   'systemModulation',
 ];
 
+/** Snapshot field this section reads; callers may pass the full device record. */
+export type S24Device = { aliasRaw: string };
+
 @Injectable()
 export class Section24Service {
   constructor(private readonly tpl: DocxTemplateService) {}
-  inject(doc: Document, reportDevices: any[], rows?: S24Row[]) {
+  inject(doc: Document, reportDevices: S24Device[], rows?: S24Row[]) {
     const t5 = this.tpl.findTableBySignature(doc, 16, 16);
     if (!t5) throw new Error('T5 Section 2.4 not found by signature gridCols16 rows16');
     // T.7.1: expand beyond the 13-row baseline (3 header rows: merged titles,

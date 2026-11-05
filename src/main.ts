@@ -2,8 +2,9 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import express from 'express';
 import { AppModule } from './app.module';
-import { SafeHttpFilter } from './common/safe-http.filter';
+import { SafeHttpFilter, API_HELMET_OPTIONS, API_BODY_LIMIT } from './common/safe-http.filter';
 import { validateProductionEnv } from './common/env-validation';
 import { parseTrustProxy } from './common/trust-proxy.config';
 
@@ -18,11 +19,18 @@ async function bootstrap() {
   // TRUST_PROXY only with the actual proxy address/CIDR (see trust-proxy.config.ts).
   app.getHttpAdapter().getInstance().set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
-  app.use(helmet({
-    contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false,
-  }));
+  // Security headers (CSP / CORP) come from the shared API_HELMET_OPTIONS so the
+  // policy asserted by the behavioral tests is exactly the one applied here.
+  app.use(helmet(API_HELMET_OPTIONS));
   app.use(cookieParser());
+
+  // Explicit JSON/urlencoded body limits. File uploads use multer with their
+  // own per-route caps, so the global JSON parser only needs to cover ordinary
+  // request bodies. Oversized bodies are rejected with 413 by SafeHttpFilter.
+  const jsonParser = express.json({ limit: API_BODY_LIMIT });
+  const urlencodedParser = express.urlencoded({ extended: false, limit: API_BODY_LIMIT });
+  app.use(jsonParser);
+  app.use(urlencodedParser);
 
   const webOrigin = process.env.WEB_ORIGIN || 'http://localhost:3000';
   app.enableCors({

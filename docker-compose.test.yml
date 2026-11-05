@@ -1,0 +1,41 @@
+# R-MARS — Isolated PostgreSQL for integration testing.
+#
+# This stack is completely independent of docker-compose.prod.yml.
+# It uses a dedicated volume (rmars-test-pgdata) and database (rmars_test)
+# that are never shared with development or production data.
+#
+# Usage (PowerShell):
+#   1. Copy-Item .env.test.example .env.test
+#   2. Edit .env.test to set POSTGRES_PASSWORD
+#   3. docker compose -f docker-compose.test.yml --env-file .env.test up -d
+#   4. docker compose -f docker-compose.test.yml ps   # verify healthy
+#   5. Apply migrations and seed data (see docs/INTEGRATION_TEST_SETUP.md)
+#   6. npm run test:integration
+#   7. docker compose -f docker-compose.test.yml down       # stop, keep data
+#      docker compose -f docker-compose.test.yml down -v    # destroy test data
+#
+# NEVER point this at rmars_dev or rmars_prod.
+
+name: rmars-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rmars_test
+      POSTGRES_USER: rmars_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.test}
+    ports:
+      - "127.0.0.1:5436:5432"
+    volumes:
+      - rmars-test-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rmars_test -d rmars_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  rmars-test-pgdata:

@@ -42,10 +42,10 @@ describe("Dashboard", () => {
     expect(screen.getByText(/Loading dashboard/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Total Reports/)).toBeInTheDocument());
   });
-  it("empty state shows Belum ada", async () => {
+  it("empty state shows no reports message", async () => {
     mockFetchSequence([{ urlContains: "/reports", data: [] }]);
     render(<DashboardPage />);
-    await waitFor(() => expect(screen.getByText(/Belum ada monthly report/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/No reports yet/i)).toBeInTheDocument());
   });
   it("error state shows alert", async () => {
     (global as any).fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: "Server Error", headers: { get: () => null }, text: async () => "fail", json: async () => ({}) });
@@ -116,6 +116,8 @@ describe("Report Detail", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Monthly Report Region 1" })).toBeInTheDocument());
     const btn = screen.getByLabelText("Validate report");
     await userEvent.click(btn);
+    await waitFor(() => expect(screen.getByText("Konfirmasi Validasi")).toBeInTheDocument());
+    await userEvent.click(screen.getByText("Validasi"));
     await waitFor(() => expect(screen.getByText("BLOCKED")).toBeInTheDocument());
     const blocked = screen.getByText("BLOCKED");
     expect(blocked.className).not.toContain("bg-emerald");
@@ -140,10 +142,14 @@ describe("Report Detail", () => {
     const genBtn = screen.getByLabelText("Generate DOCX");
     expect(genBtn).not.toBeDisabled();
     await userEvent.click(genBtn);
+    await waitFor(() => expect(screen.getByText("Konfirmasi Generate Report")).toBeInTheDocument());
+    const confirmBtns = screen.getAllByRole("button").filter(b => b.textContent === "Generate");
+    const dialogConfirmBtn = confirmBtns.find(b => b.closest('[role="dialog"]'));
+    if (dialogConfirmBtn) await userEvent.click(dialogConfirmBtn);
     await waitFor(() => expect(screen.getByText(/Generating report/i)).toBeInTheDocument());
   });
   it("download uses reportId and fileId via download endpoint", async () => {
-    const fileData = [{ id: "f1", reportId: "r1", fileName: "test.docx", objectKey: "generated/test.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 100, createdAt: new Date().toISOString() }];
+    const fileData = [{ id: "f1", reportId: "r1", fileName: "test.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 100, createdAt: new Date().toISOString() }];
     mockFetchSequence([
       { urlContains: "/reports/r1/files/f1", data: fileData[0] },
       { urlContains: "/reports/r1/files", data: fileData },
@@ -163,7 +169,7 @@ describe("Report Detail", () => {
     await waitFor(() => expect((global as any).fetch).toHaveBeenCalledWith(expect.stringContaining("/reports/r1/files/f1/download"), expect.anything()));
   });
   it("snapshot button creates snapshot, pdf button downloads pdf", async () => {
-    const fileData = [{ id: "f1", reportId: "r1", fileName: "test.docx", objectKey: "generated/test.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 100, createdAt: new Date().toISOString() }];
+    const fileData = [{ id: "f1", reportId: "r1", fileName: "test.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 100, createdAt: new Date().toISOString() }];
     mockFetchSequence([
       { urlContains: "/reports/r1/files/f1", data: fileData[0] },
       { urlContains: "/reports/r1/files", data: fileData },

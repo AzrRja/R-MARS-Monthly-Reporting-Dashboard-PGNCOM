@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "lib": ["ES2022", "dom"],
+    "noEmit": true,
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "baseUrl": ".",
+    "rootDir": ".",
+    "types": ["node", "jest"]
+  },
+  "include": ["src/**/*", "test/**/*"],
+  // Ad-hoc scratch scripts kept in test/ for historical reference. They are not
+  // jest tests (testMatch is **/*.spec.ts) and predate strict typing, so they
+  // are excluded from the type gate rather than rewritten. docs/REFACTORING_AUDIT.md
+  // cites them as evidence, which is why they are retained rather than deleted.
+  "exclude": ["test/check-forbidden.ts", "test/check-reports.ts"]
+}

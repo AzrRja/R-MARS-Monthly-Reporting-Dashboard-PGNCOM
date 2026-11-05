@@ -57,7 +57,7 @@ async function main() {
     console.log('   Report created:', report.id);
     
     console.log('\n2. Snapshotting report...');
-    await reportsService.snapshotReport(report.id);
+    await reportsService.snapshotReportInternal(report.id);
     console.log('   Snapshot complete');
     
     console.log('\n3. Generating report...');
