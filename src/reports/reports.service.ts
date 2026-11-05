@@ -6,6 +6,26 @@ import { AuthActor } from '../audit/audit-actions';
 import { resolveActiveTemplate } from '../report-generator/template-registry';
 import { REPORT_TITLE } from './report.constants';
 import { areaPrefixes, aliasMatchesAreaPrefix } from '../devices/area.guard';
+import type { DeviceCondition, Prisma } from '@prisma/client';
+
+/** One `report_devices` row produced by a snapshot. */
+type SnapshotRow = Prisma.ReportDeviceCreateManyInput;
+
+/** Structural subset of the `Device` master row consumed by a report snapshot. */
+type SnapshotDeviceSource = {
+  id: string;
+  aliasRaw: string;
+  aliasNormalized: string | null;
+  location: string;
+  radioType: string;
+  serialNumber: string;
+  subscribeNumber: string;
+  gsmNumber: string | null;
+  imei1: string | null;
+  imei2: string | null;
+  condition: DeviceCondition;
+  maintenanceNotes: string | null;
+};
 
 @Injectable()
 export class ReportsService {
@@ -130,16 +150,9 @@ export class ReportsService {
     return this._executeSnapshot(reportId);
   }
 
-  private async _executeSnapshot(reportId: string) {
-    const report = await this.prisma.report.findUnique({ where: { id: reportId } });
-    if (!report) throw new BadRequestException('report not found');
-
-    const devices = await this.prisma.device.findMany();
-    const prefixes = areaPrefixes(String(report.area || '').toUpperCase());
-    const filtered = prefixes.length > 0
-      ? devices.filter(d => aliasMatchesAreaPrefix(d.aliasRaw, prefixes))
-      : devices.filter(d => d.location.trim().toLowerCase() === String(report.area || '').trim().toLowerCase());
-    const rows = filtered.map(d => ({
+  /** Device-master fields a snapshot copies (structural subset of `Device`). */
+  private snapshotRowsFor(reportId: string, devices: SnapshotDeviceSource[]): SnapshotRow[] {
+    return devices.map(d => ({
       reportId,
       deviceId: d.id,
       aliasRaw: d.aliasRaw,
@@ -155,15 +168,100 @@ export class ReportsService {
       conditionSnapshot: d.condition,
       maintenanceNotesSnapshot: d.maintenanceNotes,
     }));
-    await this.prisma.$transaction([
-      this.prisma.report.update({
+  }
+
+  /**
+   * Validate a proposed snapshot BEFORE any destructive statement runs.
+   *
+   * A snapshot is a full replacement: the version bump, the deletion of the
+   * previous `report_devices` rows (and their cascaded section data) and the
+   * insertion of the new rows must all succeed or none of them may. Validating
+   * here turns a mid-transaction failure — which would roll back but still
+   * surface as a 500 — into a clean 400 that leaves the previous report data
+   * untouched.
+   *
+   * This runs INSIDE the interactive transaction, against exactly the rows that
+   * are about to be inserted, so there is no window in which the device master
+   * can change between validation and the destructive statements.
+   *
+   * Checks, in order:
+   *  1. every NOT NULL snapshot column is a non-null string (Prisma would
+   *     reject the batch with a raw P2011/P2013 otherwise),
+   *  2. no device appears twice (the `@@unique([reportId, deviceId])` index
+   *     would reject the whole batch with P2002).
+   *
+   * Duplicates are never silently skipped: dropping one would silently shrink
+   * the snapshot and produce a report that disagrees with the master list.
+   */
+  private validateSnapshotRows(rows: SnapshotRow[]): void {
+    const REQUIRED: (keyof SnapshotRow)[] = [
+      'reportId', 'deviceId', 'aliasRaw', 'serialNumberRaw',
+      'subscribeNumberRaw', 'locationRaw', 'radioTypeRaw',
+    ];
+    for (const row of rows) {
+      for (const field of REQUIRED) {
+        const value = row[field];
+        if (typeof value !== 'string' || value.length === 0) {
+          throw new BadRequestException({
+            code: 'SNAPSHOT_INVALID_ROW',
+            message: `Device snapshot row is missing required field "${String(field)}" — snapshot aborted, previous report data left intact`,
+          });
+        }
+      }
+    }
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const deviceId = row.deviceId as string;
+      if (seen.has(deviceId)) {
+        throw new BadRequestException({
+          code: 'SNAPSHOT_DUPLICATE_DEVICE',
+          message: `Device ${deviceId} appears more than once in the ${rows.length}-device snapshot — snapshot aborted, previous report data left intact`,
+        });
+      }
+      seen.add(deviceId);
+    }
+  }
+
+  private async _executeSnapshot(reportId: string) {
+    // Cheap pre-check so a missing report never opens a transaction.
+    const exists = await this.prisma.report.findUnique({ where: { id: reportId }, select: { id: true } });
+    if (!exists) throw new BadRequestException('report not found');
+
+    // One interactive transaction covering EVERY statement the replacement
+    // depends on: the device-master read, the report row that drives area
+    // filtering, row construction, validation, the version bump, both deletes
+    // and the insert.
+    //
+    // Reading the device master outside the transaction (as this method used
+    // to) left a TOCTOU window: a concurrent device write could land between
+    // validation and the destructive statements, so the rows actually inserted
+    // were not the rows that had been validated. Re-reading inside `tx` makes
+    // the read and the write observe the same snapshot, and Prisma's isolation
+    // guarantees the transaction sees a consistent view for its duration.
+    return this.prisma.$transaction(async (tx) => {
+      const report = await tx.report.findUnique({ where: { id: reportId } });
+      if (!report) throw new BadRequestException('report not found');
+
+      const devices = await tx.device.findMany();
+      const prefixes = areaPrefixes(String(report.area || '').toUpperCase());
+      const filtered = prefixes.length > 0
+        ? devices.filter(d => aliasMatchesAreaPrefix(d.aliasRaw, prefixes))
+        : devices.filter(d => d.location.trim().toLowerCase() === String(report.area || '').trim().toLowerCase());
+
+      const rows = this.snapshotRowsFor(reportId, filtered);
+      // Validate inside the transaction, against exactly the rows that are
+      // about to be inserted: a rejected batch must not take the previous
+      // snapshot (or its cascaded section data) down with it.
+      this.validateSnapshotRows(rows);
+
+      await tx.report.update({
         where: { id: reportId },
         data: { reportVersion: { increment: 1 } },
-      }),
-      this.prisma.reportDevice.deleteMany({ where: { reportId } }),
-      this.prisma.reportFile.deleteMany({ where: { reportId } }),
-    ]);
-    if (rows.length) await this.prisma.reportDevice.createMany({ data: rows });
-    return this.prisma.reportDevice.findMany({ where: { reportId } });
+      });
+      await tx.reportDevice.deleteMany({ where: { reportId } });
+      await tx.reportFile.deleteMany({ where: { reportId } });
+      if (rows.length) await tx.reportDevice.createMany({ data: rows });
+      return tx.reportDevice.findMany({ where: { reportId } });
+    });
   }
 }

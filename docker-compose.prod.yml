@@ -64,12 +64,24 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?set NEXT_PUBLIC_API_URL}
     restart: unless-stopped
+    # Wait for the API to report healthy, not merely to have started. The API
+    # healthcheck (see below) gates on /health, so "healthy" here means the Nest
+    # server is accepting connections; it does not verify database reachability.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     environment:
       PORT: 3001
     ports:
       - "${WEB_PORT:-3001}:3001"
+    # Mirrors web/Dockerfile HEALTHCHECK so the health policy is readable in one
+    # place alongside the api and gotenberg services. Probes the app root, which
+    # requires the Next.js server to render.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   gotenberg:
     image: gotenberg/gotenberg:8

@@ -10,7 +10,7 @@ function fakePrisma(devices: any[], report: any, files: any[] = []) {
     serialNumberRaw: d.serialNumber, subscribeNumberRaw: d.subscribeNumber, gsmNumberRaw: d.gsmNumber,
     imei1Raw: d.imei1, imei2Raw: d.imei2, locationRaw: d.location, radioTypeRaw: d.radioType,
     groupingChannelRaw: null, snapshotAt: new Date('2026-09-20'),
-  })) };
+  })), auditRows: [] as any[] };
   return {
     report: {
       findUnique: async ({ where }: any) => {
@@ -50,6 +50,22 @@ function fakePrisma(devices: any[], report: any, files: any[] = []) {
         return d;
       },
     },
+    // Section 2.1-2.7 period data. Empty by default: the DOCX reuse gate
+    // fingerprints every one of these tables, so the mock must expose them.
+    preventiveScheduleEntry: { findMany: async () => [] },
+    callDurationEntry: { findMany: async () => [] },
+    deviceManagementEntry: { findMany: async () => [] },
+    preventiveInspectionEntry: { findMany: async () => [] },
+    correctiveMaintenanceEntry: { findMany: async () => [] },
+    reportScheduleLink: { findUnique: async () => null },
+    reportEvidence: { findMany: async () => [] },
+    permitAttachment: { findMany: async () => [] },
+    auditLog: {
+      findMany: async ({ where }: any) => store.auditRows
+        .filter(r => r.entityType === where.entityType && r.entityId === where.entityId && r.action === where.action)
+        .slice()
+        .reverse(),
+    },
     _store: store,
   } as any;
 }
@@ -61,6 +77,21 @@ function makeDevices() {
     serialNumber: `23N07A003${5+i}`, subscribeNumber: sub, gsmNumber: `0811812793${String(6+i).padStart(2,'0')}`,
     imei1: null, imei2: null, location: 'Lampung', radioType: 'PNC460 UL',
   }));
+}
+
+/**
+ * Record the audit row that the generation which produced `fileId` would have
+ * written. Without it the reuse gate fails closed ("no fingerprint on record")
+ * and a pre-seeded artifact is regenerated instead of reused.
+ */
+async function seedFingerprintAuditRow(prisma: any, workflow: any, reportId: string, fileId: string) {
+  const report = await prisma.report.findUnique({ where: { id: reportId } });
+  const contentFingerprint = await workflow.computeContentFingerprint(reportId, report);
+  prisma._store.auditRows.push({
+    entityType: 'Report', entityId: reportId, action: 'REPORT_GENERATED',
+    metadata: JSON.stringify({ reportFileId: fileId, contentFingerprint }),
+    createdAt: new Date(),
+  });
 }
 
 describe('Plan K — Report Workflow & API Contract', () => {
@@ -179,6 +210,7 @@ describe('Plan K — Report Workflow & API Contract', () => {
     fsSync.mkdirSync('C:/R-MARS/generated', { recursive: true });
     fsSync.writeFileSync(tmpPath, 'dummy');
     prisma.reportFile.findMany = async () => [{ id: 'rf1', reportId: 'rK1', fileName: '_v1.docx', objectKey: tmpPath, templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c', fileSize: 100, createdAt: new Date() }];
+    await seedFingerprintAuditRow(prisma, workflow, 'rK1', 'rf1');
     const r1 = await (workflow as any).doGenerate('rK1');
     expect(r1.reused).toBe(true);
     try { fsSync.unlinkSync(tmpPath); } catch {}
@@ -291,6 +323,7 @@ describe('Plan K — Report Workflow & API Contract', () => {
       templateVersion: '8a76677307d81901f1417dba051f845bd3ab7d0923f13c7db555d91f56437d8c',
       fileSize: 100, createdAt: new Date('2026-09-20T00:00:00Z'),
     }];
+    await seedFingerprintAuditRow(prisma, workflow, 'rK1', 'rf1');
 
     const res = await (workflow as any).doGenerate('rK1');
 

@@ -55,7 +55,14 @@ function fakePrismaForReports(reports: any[]) {
     reportFile: { deleteMany: async () => ({ count: 0 }) },
     device: { findMany: async () => [] },
     area: { findFirst: async ({ where }: any) => ({ code: where.code }) },
-    $transaction: async (ops: any[]) => { transactionCalls++; for (const op of ops) await op; },
+    // Supports both Prisma transaction shapes. ReportsService uses the
+    // interactive/callback form (as do device-import, conflict-resolution,
+    // devices and report-generator); other callers in this repo pass an array.
+    $transaction: async (arg: any) => {
+      transactionCalls++;
+      if (typeof arg === 'function') return arg(prisma);
+      for (const op of arg) await op;
+    },
     _transactionCalls: () => transactionCalls,
   } as any;
   return prisma;

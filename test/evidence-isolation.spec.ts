@@ -293,7 +293,8 @@ describe('PLAN T.3 — Per-evidence photo isolation (10-case matrix)', () => {
     (prisma as any).preventiveInspectionEntry = { findMany: async () => [] };
     (prisma as any).correctiveMaintenanceEntry = { findMany: async () => [] };
     (prisma as any).reportScheduleLink = { findUnique: async () => null };
-    const svc = new ReportDataService(prisma as any, new LocalFileStorage(storageRoot), null as any);
+    const audit = { record: async (input: any) => { const rec = { id: `a${store.auditLog.length + 1}`, ...input }; store.auditLog.push(rec); return rec; } };
+    const svc = new ReportDataService(prisma, audit as any, new LocalFileStorage(storageRoot));
     const data = await svc.sectionData('r1');
     expect(data.evidences).toHaveLength(1);
     const ev = data.evidences[0];

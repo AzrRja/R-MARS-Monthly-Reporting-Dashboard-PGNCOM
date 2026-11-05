@@ -18,7 +18,7 @@ Copy-Item .env.test.example .env.test
 Edit `.env.test` and replace the placeholder with a strong test-only password:
 
 ```
-POSTGRES_PASSWORD=YourStrongTestPassword123!
+POSTGRES_PASSWORD=<YOUR_STRONG_TEST_PASSWORD>
 ```
 
 > **Warning:** Never use your development or production database password.

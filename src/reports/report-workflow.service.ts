@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
-import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { computeReportContentFingerprint } from './report-content-fingerprint';
 import { ReportValidationService } from './report-validation.service';
 import { ReportAssemblyService } from '../report-assembly/report-assembly.service';
 import { DocxTemplateService } from '../report-generator/docx-template.service';
@@ -53,9 +53,121 @@ export class ReportWorkflowService {
     });
   }
 
-  private snapshotHash(devices: { subscribeNumberRaw: string }[]): string {
-    const joined = [...devices].map(d => d.subscribeNumberRaw ?? '').sort().join(',');
-    return createHash('sha256').update(joined).digest('hex');
+  /**
+   * Fingerprint of everything that would go into the DOCX right now.
+   *
+   * Queries mirror `ReportAssemblyService.assemble()` one-for-one so the
+   * fingerprint can never drift from the generator's actual input. Rows are
+   * ordered by primary key: order only affects determinism here, not output.
+   */
+  private async computeContentFingerprint(reportId: string, report: {
+    title: string;
+    region: string;
+    area: string;
+    periodStart: Date;
+    periodEnd: Date;
+    contractNumber: string | null;
+    templateVersion: string;
+    reportVersion: number;
+  }): Promise<string> {
+    const p = this.prisma as any;
+    const [devices, schedules, durations, managements, inspections, corrective, scheduleLink, evidences, permits] = await Promise.all([
+      p.reportDevice.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.preventiveScheduleEntry.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.callDurationEntry.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.deviceManagementEntry.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.preventiveInspectionEntry.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.correctiveMaintenanceEntry.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.reportScheduleLink.findUnique({ where: { reportId } }),
+      p.reportEvidence.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+      p.permitAttachment.findMany({ where: { reportId }, orderBy: { id: 'asc' } }),
+    ]);
+
+    // `assemble()` embeds the FIRST permit (permitAttachments[0], no explicit
+    // order, i.e. insertion order). Match that: earliest row wins, so a permit
+    // swap changes the output and must invalidate reuse.
+    const permit = Array.isArray(permits) && permits.length > 0 ? permits[0] : null;
+
+    return computeReportContentFingerprint({
+      // Deliberately excludes `status` and `generatedAt`, which the generator
+      // itself writes — see the module comment in report-content-fingerprint.ts.
+      report: {
+        title: report.title,
+        region: report.region,
+        area: report.area,
+        periodStart: report.periodStart,
+        periodEnd: report.periodEnd,
+        contractNumber: report.contractNumber,
+        templateVersion: report.templateVersion,
+        reportVersion: report.reportVersion,
+      },
+      devices: devices.map((d: any) => ({
+        id: d.id, deviceId: d.deviceId, aliasRaw: d.aliasRaw, aliasNormalized: d.aliasNormalized,
+        serialNumberRaw: d.serialNumberRaw, subscribeNumberRaw: d.subscribeNumberRaw,
+        gsmNumberRaw: d.gsmNumberRaw, imei1Raw: d.imei1Raw, imei2Raw: d.imei2Raw,
+        locationRaw: d.locationRaw, radioTypeRaw: d.radioTypeRaw,
+        groupingChannelRaw: d.groupingChannelRaw, snapshotAt: d.snapshotAt,
+      })),
+      schedules: schedules.map((s: any) => ({
+        id: s.id, reportDeviceId: s.reportDeviceId, plannedCurrent: s.plannedCurrent,
+        realizedCurrent: s.realizedCurrent, description: s.description, plannedNext: s.plannedNext,
+      })),
+      durations: durations.map((d: any) => ({
+        id: d.id, reportDeviceId: d.reportDeviceId, rawDuration: d.rawDuration,
+        durationMinutes: d.durationMinutes, durationSeconds: d.durationSeconds, note: d.note,
+      })),
+      managements: managements.map((m: any) => ({
+        id: m.id, reportDeviceId: m.reportDeviceId, lastCheckedRaw: m.lastCheckedRaw,
+        batteryLevelRaw: m.batteryLevelRaw, wifiCurrentRaw: m.wifiCurrentRaw, wifiPrevRaw: m.wifiPrevRaw,
+        wifiComparisonRaw: m.wifiComparisonRaw, gsmCurrentRaw: m.gsmCurrentRaw, gsmPrevRaw: m.gsmPrevRaw,
+        gsmComparisonRaw: m.gsmComparisonRaw, gsm80PctRaw: m.gsm80PctRaw,
+      })),
+      inspections: inspections.map((i: any) => ({
+        id: i.id, reportDeviceId: i.reportDeviceId, parameterCode: i.parameterCode,
+        status: i.status, findingNote: i.findingNote,
+      })),
+      corrective: corrective.map((c: any) => ({
+        id: c.id, reportDeviceId: c.reportDeviceId, entryDate: c.entryDate, aliasText: c.aliasText,
+        locationText: c.locationText, anomaly: c.anomaly, solution: c.solution, status: c.status,
+      })),
+      scheduleLink: scheduleLink ? { url: scheduleLink.url, displayName: scheduleLink.displayName } : null,
+      evidences: evidences.map((e: any) => ({
+        id: e.id, reportDeviceId: e.reportDeviceId, evidenceType: e.evidenceType, slotIndex: e.slotIndex,
+        fileName: e.fileName, objectKey: e.objectKey, mimeType: e.mimeType,
+        fileSize: e.fileSize, width: e.width, height: e.height,
+      })),
+      permit: permit ? { id: permit.id, fileName: permit.fileName, objectKey: permit.objectKey, mimeType: permit.mimeType, fileSize: permit.fileSize } : null,
+    });
+  }
+
+  /**
+   * Fingerprint recorded when a given artifact was generated.
+   *
+   * Persisted in `audit_logs.metadata` — the column already documented as
+   * "JSON forensic context (counts, hashes, before/after)" — so no schema
+   * change is needed. Returns null when no record exists (actor-less internal
+   * generation, or a pruned audit trail); callers must then treat the artifact
+   * as unverifiable and regenerate rather than serve it.
+   */
+  private async persistedFingerprintFor(reportId: string, fileId: string): Promise<string | null> {
+    try {
+      const rows = await (this.prisma as any).auditLog.findMany({
+        where: { entityType: 'Report', entityId: reportId, action: 'REPORT_GENERATED' },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      });
+      for (const row of rows ?? []) {
+        if (!row?.metadata) continue;
+        let meta: any;
+        try { meta = JSON.parse(row.metadata); } catch { continue; }
+        if (meta?.reportFileId === fileId && typeof meta.contentFingerprint === 'string') {
+          return meta.contentFingerprint;
+        }
+      }
+    } catch {
+      /* audit table unavailable — caller fails safe */
+    }
+    return null;
   }
 
   async validateReport(reportId: string, actor?: AuthActor, reqMeta?: { ipAddress?: string; userAgent?: string }) {
@@ -97,17 +209,30 @@ export class ReportWorkflowService {
       throw new BadRequestException({ code: 'VALIDATION_FAILURE', message: 'Report validation failed', validation });
     }
 
-    const devices = await this.prisma.reportDevice.findMany({ where: { reportId }, orderBy: { subscribeNumberRaw: 'asc' } });
-    const snapHash = this.snapshotHash(devices as any);
     const { hash: templateHash } = this.tpl.loadZip();
+
+    // Content fingerprint of what a regeneration would produce right now.
+    // Computed before the reuse decision so the decision can compare it against
+    // the fingerprint recorded when the candidate artifact was generated.
+    const contentFingerprint = await this.computeContentFingerprint(reportId, report);
 
     const existingFiles = await this.prisma.reportFile.findMany({ where: { reportId }, orderBy: { createdAt: 'desc' } });
     const exactMatch = existingFiles.find(f => f.templateVersion === templateHash && f.fileName.endsWith(`_v${report.reportVersion}.docx`));
     if (exactMatch) {
+      // Reuse requires BOTH the template hash AND the complete content
+      // fingerprint to match. Any content change (section data 2.1–2.7,
+      // condition/maintenance, inspections, corrective actions, evidence
+      // bytes, permit, period, or metadata) moves the fingerprint, so the
+      // artifact is regenerated instead of served stale.
+      const persisted = await this.persistedFingerprintFor(reportId, exactMatch.id);
+      const contentMatches = persisted !== null && persisted === contentFingerprint;
+      if (!contentMatches) {
+        this.logger.log(`DOCX reuse rejected for report=${reportId} file=${exactMatch.id}: content fingerprint mismatch (persisted=${persisted ? 'present' : 'absent'})`);
+      }
       try {
         const exists = this.storage ? await this.storage.exists(exactMatch.objectKey) : (await import('fs')).existsSync(exactMatch.objectKey);
-        if (exists) {
-          await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: report.reportVersion, templateHash, reportFileId: exactMatch.id, result: 'REUSED' }, actor, reqMeta);
+        if (exists && contentMatches) {
+          await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: report.reportVersion, templateHash, contentFingerprint, reportFileId: exactMatch.id, result: 'REUSED' }, actor, reqMeta);
           return {
             reportId,
             status: 'GENERATED',
@@ -140,7 +265,7 @@ export class ReportWorkflowService {
 
     const reportFile = await this.prisma.reportFile.findUnique({ where: { id: result.reportFileId } });
 
-    await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: result.reportVersion ?? report.reportVersion, templateHash: result.sourceHash, generatedHash: result.generatedHash, reportFileId: result.reportFileId, result: 'GENERATED' }, actor, reqMeta);
+    await this.recordAudit('REPORT_GENERATED', reportId, { reportVersion: result.reportVersion ?? report.reportVersion, templateHash: result.sourceHash, contentFingerprint, generatedHash: result.generatedHash, reportFileId: result.reportFileId, result: 'GENERATED' }, actor, reqMeta);
 
     return {
       reportId,

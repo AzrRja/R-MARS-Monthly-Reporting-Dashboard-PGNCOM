@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateDeviceDto } from './dto/create-device.dto';
 import { UpdateDeviceDto, ConditionUpdateDto } from './dto/update-device.dto';
@@ -124,11 +124,50 @@ export class DevicesService {
     });
   }
 
-  remove(id: string, user: { role: string; allowedAreas?: string[] }) {
-    return this.prisma.device.findUnique({ where: { id } }).then(d => {
-      if (!d) throw new NotFoundException('Device not found');
-      assertAreaAccess(user, d.location);
-      return this.prisma.device.delete({ where: { id } });
+  /**
+   * Delete a device, refusing when anything still depends on it.
+   *
+   * Two dependencies are checked inside one interactive transaction:
+   *
+   *  1. `DeviceConditionHistory` — the audit trail for every condition change
+   *     (who moved the device to BAIK / MAINTENANCE / SEDANG_DIPERBAIKI, when,
+   *     and why). The database now enforces this with `ON DELETE RESTRICT`.
+   *  2. `ReportDevice` — report snapshots are immutable (AGENTS §7): a
+   *     historical report must stay reproducible, so a device that a report
+   *     snapshotted cannot be removed. The `ReportDevice.device` FK is
+   *     `ON DELETE RESTRICT`, so without this pre-check the delete fails with a
+   *     raw Prisma foreign-key error that `SafeHttpFilter` can only report as an
+   *     opaque 500.
+   *
+   * Both checks run INSIDE the transaction so they are fail-safe under
+   * concurrency: the row lock taken by `device.delete` serialises two
+   * simultaneous deletes of the same device, and rows committed by a concurrent
+   * `updateCondition` / snapshot are already visible to the transaction that is
+   * about to delete. Worst case is that one of the racing deletes hits the
+   * database-level RESTRICT and surfaces as P2003/P2014 — never a silent
+   * cascade.
+   */
+  async remove(id: string, user: { role: string; allowedAreas?: string[] }) {
+    const device = await this.prisma.device.findUnique({ where: { id } });
+    if (!device) throw new NotFoundException('Device not found');
+    assertAreaAccess(user, device.location);
+
+    return this.prisma.$transaction(async (tx) => {
+      const historyCount = await tx.deviceConditionHistory.count({ where: { deviceId: id } });
+      if (historyCount > 0) {
+        throw new ConflictException({
+          code: 'DEVICE_HAS_CONDITION_HISTORY',
+          message: `Device ${device.aliasRaw} cannot be deleted: it has ${historyCount} condition history ${historyCount === 1 ? 'entry' : 'entries'}. The condition history is an audit trail and must be preserved.`,
+        });
+      }
+      const snapshotCount = await tx.reportDevice.count({ where: { deviceId: id } });
+      if (snapshotCount > 0) {
+        throw new ConflictException({
+          code: 'DEVICE_IN_USE_BY_REPORT',
+          message: `Device ${device.aliasRaw} cannot be deleted: it is referenced by ${snapshotCount} report ${snapshotCount === 1 ? 'snapshot' : 'snapshots'}. Report snapshots are immutable and must stay reproducible.`,
+        });
+      }
+      return tx.device.delete({ where: { id } });
     });
   }
 }

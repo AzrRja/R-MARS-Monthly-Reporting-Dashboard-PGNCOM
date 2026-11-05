@@ -454,6 +454,12 @@ model UserArea {
 }
 
 // ── DEVICE CONDITION HISTORY — audit trail for condition changes ─────────
+// onDelete: Restrict is deliberate. This table is the audit trail for every
+// device condition change (AGENTS §6: condition history is period/audit data,
+// not master data). With Cascade, deleting a device would silently destroy the
+// record of what its condition was and who changed it. `DevicesService.remove()`
+// blocks the delete with an explicit count instead — see
+// test/device-delete-guard.spec.ts.
 model DeviceConditionHistory {
   id            String          @id @default(cuid())
   deviceId      String          @map("device_id")
@@ -463,7 +469,7 @@ model DeviceConditionHistory {
   changedBy     String          @map("changed_by") // userId
   changedAt     DateTime        @default(now()) @map("changed_at")
 
-  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Restrict)
 
   @@index([deviceId])
   @@index([changedBy])

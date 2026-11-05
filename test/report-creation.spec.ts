@@ -145,7 +145,7 @@ describe('PLAN T.2 — Report creation hardening', () => {
 
 describe('Snapshot Authorization (defense-in-depth)', () => {
   function makeSnapshotPrisma(reports: any[], devices: any[] = []) {
-    return {
+    const prisma = {
       report: {
         findUnique: async ({ where }: any) => reports.find(r => r.id === where.id) || null,
         update: async ({ where, data }: any) => {
@@ -161,8 +161,14 @@ describe('Snapshot Authorization (defense-in-depth)', () => {
         findMany: async ({ where }: any) => [],
       },
       reportFile: { deleteMany: async () => ({ count: 0 }) },
-      $transaction: async (ops: any[]) => { for (const op of ops) await op; },
+      // Both Prisma transaction shapes: ReportsService uses the interactive
+      // callback form so the replacement snapshot commits atomically.
+      $transaction: async (arg: any) => {
+        if (typeof arg === 'function') return arg(prisma);
+        for (const op of arg) await op;
+      },
     } as any;
+    return prisma;
   }
 
   const lampReport = { id: 'r-lamp', area: 'LAMPUNG', reportVersion: 1 };
