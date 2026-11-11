@@ -110,7 +110,7 @@ export class DocxTemplateService {
     return closest(el, name);
   }
 
-  setCellText(cellOrSdt: Element, text: string, opts?: { compactDate?: boolean; isNumberCell?: boolean }) {
+  setCellText(cellOrSdt: Element, text: string, opts?: { compactDate?: boolean; isNumberCell?: boolean; center?: boolean }) {
     return setCellText(cellOrSdt, text, opts);
   }
 
@@ -174,8 +174,8 @@ export class DocxTemplateService {
     return applyTableTypography(doc);
   }
 
-  setCellTextMultiline(cellOrSdt: Element, text: string) {
-    return setCellTextMultiline(cellOrSdt, text);
+  setCellTextMultiline(cellOrSdt: Element, text: string, opts?: { center?: boolean }) {
+    return setCellTextMultiline(cellOrSdt, text, opts);
   }
 
   setSdtCheckbox(sdt: Element, checked: boolean) {

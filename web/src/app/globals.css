@@ -105,7 +105,7 @@ body {
 
 /* ── Motion primitives ─────────────────────────────────────────────────── */
 @keyframes rp-fade-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -118,12 +118,66 @@ body {
   100% { transform: translateX(100%); }
 }
 
+@keyframes rp-slide-right {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes rp-scale-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes rp-count-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .rp-animate-in {
   animation: rp-fade-in var(--duration-slow) var(--ease-standard) both;
 }
 
 .rp-animate-fade {
   animation: rp-fade var(--duration-base) var(--ease-standard) both;
+}
+
+/* Stagger helpers for dashboard cards */
+.rp-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.rp-stagger > *:nth-child(2) { animation-delay: 60ms; }
+.rp-stagger > *:nth-child(3) { animation-delay: 120ms; }
+.rp-stagger > *:nth-child(4) { animation-delay: 180ms; }
+.rp-stagger > *:nth-child(5) { animation-delay: 240ms; }
+.rp-stagger > *:nth-child(6) { animation-delay: 300ms; }
+
+.rp-stagger > * {
+  animation: rp-fade-in var(--duration-slow) var(--ease-standard) both;
+}
+
+/* KPI number counter pop */
+.rp-kpi-num {
+  animation: rp-count-up 300ms var(--ease-standard) both;
+}
+
+/* Sidebar nav active pill */
+.rp-nav-active-bar {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 60%;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-primary-600);
+  animation: rp-scale-in 150ms var(--ease-standard) both;
+}
+
+/* Quick action card hover lift */
+.rp-action-card {
+  transition: transform 150ms var(--ease-standard), box-shadow 150ms var(--ease-standard), border-color 150ms var(--ease-standard);
+}
+.rp-action-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-raised);
 }
 
 /* ── Landing page hero decoration (CSS-only, lightweight) ──────────────── */

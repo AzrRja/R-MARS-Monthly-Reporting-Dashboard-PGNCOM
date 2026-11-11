@@ -97,7 +97,7 @@ export class ReportsService {
       if (!user.allowedAreas?.length) return Promise.resolve([]);
       where.area = { in: user.allowedAreas, mode: 'insensitive' };
     }
-    return this.prisma.report.findMany({ where, orderBy: { createdAt: 'desc' } });
+    return this.prisma.report.findMany({ where, orderBy: { createdAt: 'desc' }, include: { reportFiles: true } });
   }
 
   async findOne(id: string, user?: { role: string; allowedAreas?: string[] }) {

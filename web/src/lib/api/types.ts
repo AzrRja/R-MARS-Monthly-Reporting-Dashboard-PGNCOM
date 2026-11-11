@@ -13,6 +13,7 @@ export type Report = {
   generatedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  reportFiles?: ReportFile[];
 };
 
 export type ReportDevice = {

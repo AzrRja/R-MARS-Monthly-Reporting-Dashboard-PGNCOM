@@ -73,7 +73,7 @@ export function VideoBackground({
   }, [src]);
 
   return (
-    <div className={`pointer-events-none absolute inset-0 overflow-hidden ${className}`} aria-hidden="true">
+    <div className={`pointer-events-none absolute inset-0 h-full w-full overflow-hidden ${className}`} aria-hidden="true">
       <video
         ref={videoRef}
         src={src}
@@ -83,13 +83,21 @@ export function VideoBackground({
         loop
         playsInline
         preload="auto"
-        className="h-full w-full object-cover"
-        style={{ zIndex: 0 }}
+        className="absolute inset-0 h-full w-full min-h-full min-w-full object-cover"
+        style={{
+          zIndex: 0,
+          width: "100%",
+          height: "100%",
+          minWidth: "100%",
+          minHeight: "100%",
+          objectFit: "cover",
+          objectPosition: "center",
+        }}
       />
 
       {/* Light overlay for text readability */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 h-full w-full"
         style={{
           backgroundColor: overlayColor,
           opacity: overlayOpacity,

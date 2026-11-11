@@ -22,6 +22,23 @@ export class Section21Service {
       if (hCells[6] && this.tpl.headerCellLabel(hCells[6]).includes('Jawal')) {
         this.tpl.setHeaderCellLabel(hCells[6], 'Jadwal Rencana Periode Berikutnya');
       }
+      // Ensure all header cells are vertically centered for clean, balanced alignment
+      for (const hc of hCells) {
+        const tc = this.tpl.findDeepTc(hc);
+        if (tc) {
+          let tcPr = tc.getElementsByTagName('w:tcPr')[0];
+          if (!tcPr) {
+            tcPr = tc.ownerDocument!.createElement('w:tcPr');
+            tc.insertBefore(tcPr, tc.firstChild);
+          }
+          let vAlign = tcPr.getElementsByTagName('w:vAlign')[0];
+          if (!vAlign) {
+            vAlign = tc.ownerDocument!.createElement('w:vAlign');
+            tcPr.appendChild(vAlign);
+          }
+          vAlign.setAttribute('w:val', 'center');
+        }
+      }
     }
     // T.7.1: expand beyond the 13-row baseline when the snapshot is larger
     // (e.g. MEDAN 30). Fewer devices keep surplus-clear behavior below.
@@ -34,20 +51,20 @@ export class Section21Service {
       if (!d) {
         // T.7 §12/§13: area-scoped snapshots may be smaller than the template
         // row count — clear surplus rows so no sample data leaks.
-        for (const c of logical) this.tpl.setCellText(c, '');
+        for (const c of logical) this.tpl.setCellText(c, '', { center: true });
         continue;
       }
       const aliasCell = logical[1];
-      if (aliasCell) this.tpl.setCellText(aliasCell, d.aliasRaw);
-      if (logical[0]) this.tpl.setCellText(logical[0], String(i + 1), { isNumberCell: true });
+      if (aliasCell) this.tpl.setCellText(aliasCell, d.aliasRaw, { center: true });
+      if (logical[0]) this.tpl.setCellText(logical[0], String(i + 1), { isNumberCell: true, center: true });
       const manual = byAlias.get(d.aliasRaw);
       // EMPTY-REPORT RULE: always clear dynamic cells — null/empty => "" (never leave template token)
       // Logical cells: 0 No, 1 Alias, 2 planned, 3 realized, 4 description, 5 spacer, 6 plannedNext
       // compactDate: date columns are ~0.84" wide — 10pt wraps mid-year, 8pt fits one line
-      if (logical[2]) this.tpl.setCellText(logical[2], manual?.plannedCurrent ?? '', { compactDate: true });
-      if (logical[3]) this.tpl.setCellText(logical[3], manual?.realizedCurrent ?? '', { compactDate: true });
-      if (logical[4]) this.tpl.setCellTextMultiline(logical[4], manual?.description ?? '');
-      if (logical[6]) this.tpl.setCellText(logical[6], manual?.plannedNext ?? '', { compactDate: true });
+      if (logical[2]) this.tpl.setCellText(logical[2], manual?.plannedCurrent ?? '', { compactDate: true, center: true });
+      if (logical[3]) this.tpl.setCellText(logical[3], manual?.realizedCurrent ?? '', { compactDate: true, center: true });
+      if (logical[4]) this.tpl.setCellTextMultiline(logical[4], manual?.description ?? '', { center: true });
+      if (logical[6]) this.tpl.setCellText(logical[6], manual?.plannedNext ?? '', { compactDate: true, center: true });
     }
     // T.7.1 no-silent-loss: rendered aliases must equal the snapshot exactly.
     this.tpl.verifyRenderedDevices(t2, 1, 0, reportDevices.map(d => d.aliasRaw), '2.1');

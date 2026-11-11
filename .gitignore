@@ -48,6 +48,8 @@ prisma/migrations/.tmp
 web/node_modules/
 web/.next/
 web/out/
+web/AGENTS.md
+web/CLAUDE.md
 
 # opencode tooling: dependencies only; skills/ stays tracked
 .opencode/node_modules/

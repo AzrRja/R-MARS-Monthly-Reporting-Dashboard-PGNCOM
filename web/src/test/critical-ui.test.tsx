@@ -202,6 +202,40 @@ describe("Imports / Files / Conflicts — empty and data states", () => {
     render(<ImportsPage />);
     await waitFor(() => expect(screen.getByText(/No imports yet/)).toBeInTheDocument());
   });
+  it("files page renders both Word and PDF download buttons", async () => {
+    const fileData = [{ id: "f1", reportId: "r1", fileName: "laporan.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 2048, createdAt: new Date().toISOString() }];
+    mockFetchSequence([
+      { urlContains: "/reports/r1/files", data: fileData },
+      { urlContains: "/reports", data: [{ id: "r1", region: "REG 1", area: "LAMPUNG" }] },
+    ]);
+    const FilesPage = (await import("@/app/files/page")).default;
+    render(<FilesPage />);
+    await waitFor(() => expect(screen.getByText("laporan.docx")).toBeInTheDocument());
+    expect(screen.getByLabelText("Download Word laporan.docx")).toBeInTheDocument();
+    expect(screen.getByLabelText("Download PDF laporan.docx")).toBeInTheDocument();
+  });
+  it("files page calls correct Word and PDF endpoints on click", async () => {
+    const fileData = [{ id: "f1", reportId: "r1", fileName: "laporan.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 2048, createdAt: new Date().toISOString() }];
+    const blobMock = new Blob(["mock content"], { type: "application/octet-stream" });
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/reports/r1/files/f1/download") || url.includes("/reports/r1/files/f1/pdf")) {
+        return Promise.resolve({ ok: true, status: 200, blob: async () => blobMock, headers: { get: () => null } });
+      }
+      if (url.includes("/reports/r1/files")) return Promise.resolve({ ok: true, status: 200, json: async () => fileData, text: async () => JSON.stringify(fileData), headers: { get: () => "application/json" } });
+      if (url.includes("/reports")) return Promise.resolve({ ok: true, status: 200, json: async () => [{ id: "r1", area: "LAMPUNG" }], text: async () => JSON.stringify([{ id: "r1", area: "LAMPUNG" }]), headers: { get: () => "application/json" } });
+      return Promise.resolve({ ok: true, status: 200, json: async () => [], text: async () => "[]", headers: { get: () => "application/json" } });
+    });
+    (global as any).fetch = fetchMock;
+    const FilesPage = (await import("@/app/files/page")).default;
+    render(<FilesPage />);
+    await waitFor(() => expect(screen.getByText("laporan.docx")).toBeInTheDocument());
+    const wordBtn = screen.getByLabelText("Download Word laporan.docx");
+    const pdfBtn = screen.getByLabelText("Download PDF laporan.docx");
+    await userEvent.click(wordBtn);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reports/r1/files/f1/download"), expect.anything());
+    await userEvent.click(pdfBtn);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reports/r1/files/f1/pdf"), expect.anything());
+  });
   it("blocked section does not appear as PASS", () => {
     const { container } = render(<div><span className="bg-red-50">BLOCKED</span><span className="bg-emerald-50">PASS</span></div>);
     const blocked = container.querySelector(".bg-red-50");

@@ -1,11 +1,15 @@
 import { cn } from "@/lib/utils";
 
-export function Card({ className, interactive, ...props }: React.HTMLAttributes<HTMLDivElement> & { interactive?: boolean }) {
+export function Card({
+  className,
+  interactive,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & { interactive?: boolean }) {
   return (
     <div
       className={cn(
-        "rounded-xl border border-slate-200/80 bg-white shadow-[var(--shadow-card)] transition-shadow duration-200",
-        interactive && "hover:shadow-[var(--shadow-raised)] hover:border-slate-300/80",
+        "rounded-xl border border-slate-200/80 bg-white shadow-[var(--shadow-card)] transition-all duration-200",
+        interactive && "cursor-pointer hover:shadow-[var(--shadow-raised)] hover:border-slate-300/80 hover:-translate-y-px",
         className,
       )}
       {...props}
