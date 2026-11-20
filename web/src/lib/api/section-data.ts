@@ -1,4 +1,4 @@
-import { apiFetch, API_BASE, toApiError } from "./client";
+import { apiFetch, API_BASE, toApiError, apiDownload } from "./client";
 
 export type SectionBundle = {
   schedules: any[];
@@ -51,6 +51,8 @@ export const sectionApi = {
     apiFetch<unknown>(`${base(reportId)}/2.7/evidence/${evidenceId}`, { method: "DELETE" }),
   evidenceFileUrl: (reportId: string, evidenceId: string) =>
     `${API_BASE.replace(/\/$/, "")}/reports/${reportId}/evidence/${evidenceId}/file`,
+  downloadEvidence: (reportId: string, evidenceId: string) =>
+    apiDownload(`/reports/${reportId}/evidence/${evidenceId}/file`),
 };
 
 export function toInputDate(displayOrIso: string | null | undefined): string {

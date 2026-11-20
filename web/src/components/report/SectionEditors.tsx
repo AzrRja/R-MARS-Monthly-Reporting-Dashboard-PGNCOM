@@ -2258,13 +2258,50 @@ function EvidenceSlotRow({ reportId, device, category, slotIndex, current, canEd
   reportId: string; device: any; category: { type: string; label: string }; slotIndex: number; current: any;
   canEdit: boolean; saving: boolean; onUpload: (file: File) => void; onDelete: () => void;
 }) {
+  const directUrl = current?.id ? sectionApi.evidenceFileUrl(reportId, current.id) : null;
+  const [imgBlobUrl, setImgBlobUrl] = useState<string | null>(directUrl);
+
+  useEffect(() => {
+    let active = true;
+    let url: string | null = null;
+    if (current?.id) {
+      sectionApi.downloadEvidence(reportId, current.id)
+        .then((blob) => {
+          if (!active) return;
+          url = URL.createObjectURL(blob);
+          setImgBlobUrl(url);
+        })
+        .catch(() => {
+          // Keep direct URL as fallback
+          if (!active) return;
+          setImgBlobUrl(sectionApi.evidenceFileUrl(reportId, current.id));
+        });
+    } else {
+      setImgBlobUrl(null);
+    }
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [reportId, current?.id]);
+
   const inputId = `ev-${device.reportDeviceId}-${category.type}-${slotIndex}`;
   const cameraInputId = `cam-${device.reportDeviceId}-${category.type}-${slotIndex}`;
   const label = `${category.label} ${slotIndex + 1}`;
   return (
     <div className="flex items-center gap-2.5 p-2 rounded-lg bg-white border border-slate-200/80 shadow-2xs" aria-label={`${label} evidence ${device.aliasRaw}`}>
       {current ? (
-        <img src={sectionApi.evidenceFileUrl(reportId, current.id)} alt={`${label} ${device.aliasRaw}`} className="h-14 w-14 object-contain border border-slate-200 rounded-lg bg-white shadow-2xs" loading="lazy" />
+        <img
+          src={imgBlobUrl || directUrl || ""}
+          alt={`${label} ${device.aliasRaw}`}
+          className="h-14 w-14 object-contain border border-slate-200 rounded-lg bg-white shadow-2xs cursor-pointer hover:opacity-90"
+          loading="lazy"
+          onClick={() => {
+            const targetUrl = imgBlobUrl || directUrl;
+            if (targetUrl) window.open(targetUrl, "_blank");
+          }}
+          title="Klik untuk melihat ukuran penuh"
+        />
       ) : (
         <div className="h-14 w-14 grid place-items-center border-2 border-dashed border-slate-200 rounded-lg bg-slate-50 text-[10px] font-medium text-slate-400">Slot {slotIndex + 1}</div>
       )}

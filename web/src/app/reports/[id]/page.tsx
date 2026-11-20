@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { reportsApi } from "@/lib/api/reports";
 import { authApi, roleCan } from "@/lib/api/auth";
 import { sectionApi, type SectionBundle } from "@/lib/api/section-data";
+import { attachmentsApi } from "@/lib/api/imports";
 import { Section21Editor, Section22Editor, Section23Editor, Section24Editor, Section25Editor, Section26Editor, Section27Editor } from "@/components/report/SectionEditors";
 import { PermitAttachmentPanel } from "@/components/report/PermitAttachment";
 import { PreFlightChecklist } from "@/components/report/PreFlightChecklist";
@@ -61,6 +62,7 @@ export default function ReportDetailPage(){
   const [files,setFiles]=useState<ReportFile[]>([]);
   const [assembly,setAssembly]=useState<any>(null);
   const [sections,setSections]=useState<SectionBundle|null>(null);
+  const [hasPermit,setHasPermit]=useState(false);
   const [loading,setLoading]=useState(true);
   const [validating,setValidating]=useState(false);
   const [generating,setGenerating]=useState(false);
@@ -74,10 +76,11 @@ export default function ReportDetailPage(){
       setError(null);
       const r = await reportsApi.get(id);
       setReport(r);
-      const [aRes, fRes, sRes] = await Promise.allSettled([
+      const [aRes, fRes, sRes, pRes] = await Promise.allSettled([
         reportsApi.assembly(id),
         reportsApi.files(id),
         sectionApi.all(id),
+        attachmentsApi.listPermit(id),
       ]);
       if (aRes.status === "fulfilled") setAssembly(aRes.value);
       if (fRes.status === "fulfilled") setFiles(fRes.value);
@@ -85,6 +88,9 @@ export default function ReportDetailPage(){
         setSections(sRes.value);
       } else {
         setSections({ schedules: [], durations: [], managements: [], inspections: [], corrective: [], scheduleLink: null, evidences: [] });
+      }
+      if (pRes.status === "fulfilled" && Array.isArray(pRes.value)) {
+        setHasPermit(pRes.value.length > 0);
       }
     }catch(e:any){ setError(e.message);}finally{ setLoading(false);}
   }
@@ -364,6 +370,7 @@ export default function ReportDetailPage(){
         reportId={id}
         snapshotCount={snapshotCount}
         sections={sections}
+        hasPermit={hasPermit}
         canEdit={!!canAct}
         onPullPrevious={handlePullPrevious}
         pullingPrevious={pullingPrevious}
@@ -481,7 +488,11 @@ export default function ReportDetailPage(){
     )}
 
     <div id="section-permit">
-      <PermitAttachmentPanel reportId={id} canManage={role === undefined || role === "ADMIN"} />
+      <PermitAttachmentPanel
+        reportId={id}
+        canManage={role === undefined || role === "ADMIN"}
+        onPermitChange={(val) => setHasPermit(val)}
+      />
     </div>
 
     <div id="section-snapshot">

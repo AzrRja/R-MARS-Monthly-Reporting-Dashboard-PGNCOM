@@ -29,7 +29,15 @@ function errMessage(e: unknown, fallback: string): string {
  * Reuses the existing /attachments/permit endpoints. The permit is never
  * embedded into the generated DOCX/PDF; it lives alongside the report.
  */
-export function PermitAttachmentPanel({ reportId, canManage }: { reportId: string; canManage: boolean }) {
+export function PermitAttachmentPanel({
+  reportId,
+  canManage,
+  onPermitChange,
+}: {
+  reportId: string;
+  canManage: boolean;
+  onPermitChange?: (hasPermit: boolean) => void;
+}) {
   const [items, setItems] = useState<PermitAttachment[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [busy, setBusy] = useState<null | "upload" | "remove">(null);
@@ -47,13 +55,15 @@ export function PermitAttachmentPanel({ reportId, canManage }: { reportId: strin
     setError(null);
     try {
       const list = await attachmentsApi.listPermit(reportId);
-      setItems(Array.isArray(list) ? list : []);
+      const itemsList = Array.isArray(list) ? list : [];
+      setItems(itemsList);
+      onPermitChange?.(itemsList.length > 0);
       setStatus("ready");
     } catch (e) {
       setError(errMessage(e, "Gagal memuat lampiran izin."));
       setStatus("error");
     }
-  }, [reportId]);
+  }, [reportId, onPermitChange]);
 
   useEffect(() => { load(); }, [load]);
 
