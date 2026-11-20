@@ -1,0 +1,102 @@
+# R-MARS v1.0.0-rc.1 — production-like stack.
+# Usage: copy .env.prod.example to .env.prod, fill secrets, then
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Secrets are injected via environment only — never baked into images.
+name: rmars-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rmars_prod}
+      POSTGRES_USER: ${POSTGRES_USER:-rmars}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - rmars-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rmars}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gotenberg:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rmars}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rmars_prod}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN}
+      GOTENBERG_URL: http://gotenberg:3000
+      # Persistent storage root for generated reports + evidence. Must match the
+      # container path written by report generation and evidence upload, which is
+      # `process.cwd()/generated` (= /app/generated, since WORKDIR=/app), and the
+      # LocalFileStorage default when no FILE_STORAGE_ROOT is injected.
+      FILE_STORAGE_ROOT: /app/generated
+    ports:
+      - "${API_PORT:-3000}:3000"
+    # Persistent generated files + evidence, surviving API container replacement.
+    # On first mount of an EMPTY named volume, Docker copies the image dir's
+    # ownership (chown -R app:app /app/generated in Dockerfile.api => app:app,
+    # uid 100 / gid 101 on node:22-alpine), so the directory stays writable by
+    # USER app without broadening permissions. The API process is NOT run as root.
+    volumes:
+      - rmars-generated:/app/generated
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?set NEXT_PUBLIC_API_URL}
+    restart: unless-stopped
+    # Wait for the API to report healthy, not merely to have started. The API
+    # healthcheck (see below) gates on /health, so "healthy" here means the Nest
+    # server is accepting connections; it does not verify database reachability.
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: 3001
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+    # Mirrors web/Dockerfile HEALTHCHECK so the health policy is readable in one
+    # place alongside the api and gotenberg services. Probes the app root, which
+    # requires the Next.js server to render.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    restart: unless-stopped
+    command: ["gotenberg", "--api-timeout=60s"]
+    # Internal only — not published. Visual validation path only.
+    # Healthcheck: use wget or curl if present (image toolset not guaranteed).
+    # `sh` is present on the Debian base; fail explicitly if no HTTP client exists.
+    healthcheck:
+      test: ["CMD-SHELL", "if command -v wget >/dev/null 2>&1; then wget -qO- http://127.0.0.1:3000/health >/dev/null 2>&1; elif command -v curl >/dev/null 2>&1; then curl -fsS http://127.0.0.1:3000/health >/dev/null 2>&1; else echo 'no http client (wget/curl) available for healthcheck' >&2; exit 1; fi"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  rmars-pgdata:
+  rmars-generated:
