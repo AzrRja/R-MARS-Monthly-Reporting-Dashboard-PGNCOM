@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search } from "lucide-react";
+import { Search, Pencil, Trash2 } from "lucide-react";
 import { reportsApi } from "@/lib/api/reports";
 import { authApi, roleCan } from "@/lib/api/auth";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -11,6 +11,9 @@ import { Button } from "@/components/ui/Button";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
+import { EditReportModal } from "@/components/report/EditReportModal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { toast } from "@/components/ui/Toast";
 import type { Report } from "@/lib/api/types";
 
 export default function ReportsPage() {
@@ -23,6 +26,24 @@ export default function ReportsPage() {
   const [status, setStatus] = useState("");
   const [role, setRole] = useState<string | undefined>("ADMIN");
   const [areas, setAreas] = useState<{ code: string; name: string }[]>([]);
+  const [editingReport, setEditingReport] = useState<Report | null>(null);
+  const [deletingReport, setDeletingReport] = useState<Report | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  async function confirmDeleteReport() {
+    if (!deletingReport) return;
+    setDeletingId(deletingReport.id);
+    try {
+      await reportsApi.remove(deletingReport.id);
+      setReports(prev => prev.filter(r => r.id !== deletingReport.id));
+      toast.success("Laporan berhasil dihapus!");
+      setDeletingReport(null);
+    } catch (e: any) {
+      toast.error(e.message || "Gagal menghapus laporan.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   useEffect(() => {
     authApi.me()
@@ -76,7 +97,9 @@ export default function ReportsPage() {
 
   if (error) return <div className="space-y-6"><PageHeader title="Monthly Reports" /><ErrorAlert message={`Failed to load: ${error}`} /></div>;
 
-  const canCreate = role === undefined || role === "ADMIN";
+  const canCreate = role === undefined || roleCan(role, "create");
+  const canEdit = role === undefined || roleCan(role, "edit");
+  const canDelete = role === undefined || roleCan(role, "delete");
 
   return (
     <div className="space-y-6">
@@ -138,9 +161,34 @@ export default function ReportsPage() {
                       <td><Badge status={r.status} /></td>
                       <td className="tabular-nums">v{r.reportVersion}</td>
                       <td className="tabular-nums">{r.generatedAt ? new Date(r.generatedAt).toLocaleDateString() : "-"}</td>
-                      <td className="flex gap-2 px-4 py-2">
-                        <Link href={`/reports/${r.id}`} className="text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)]">View</Link>
-                        {r.status !== "ARCHIVED" && <Link href={`/reports/${r.id}`} className="text-slate-600 hover:text-slate-800">Generate</Link>}
+                      <td className="px-4 py-2">
+                        <div className="flex items-center gap-3">
+                          <Link href={`/reports/${r.id}`} className="font-medium text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)]">View</Link>
+                          {r.status !== "ARCHIVED" && <Link href={`/reports/${r.id}`} className="text-slate-600 hover:text-slate-800">Generate</Link>}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingReport(r)}
+                              className="text-slate-500 hover:text-slate-800 transition-colors"
+                              title="Edit laporan"
+                              aria-label={`Edit report ${r.id}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingReport(r)}
+                              disabled={deletingId === r.id}
+                              className="text-rose-500 hover:text-rose-700 transition-colors disabled:opacity-50"
+                              title="Hapus laporan"
+                              aria-label={`Delete report ${r.id}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -150,6 +198,24 @@ export default function ReportsPage() {
           </CardContent>
         </Card>
       )}
+
+      <EditReportModal
+        open={!!editingReport}
+        report={editingReport}
+        onClose={() => setEditingReport(null)}
+        onSuccess={(updated) => {
+          setReports(prev => prev.map(r => r.id === updated.id ? { ...r, ...updated } : r));
+        }}
+      />
+      <ConfirmDialog
+        open={!!deletingReport}
+        title="Konfirmasi Hapus Laporan"
+        message={deletingReport ? `Apakah Anda yakin ingin menghapus laporan Area ${deletingReport.area} (${deletingReport.periodStart.slice(0, 10)} s.d. ${deletingReport.periodEnd.slice(0, 10)})? Seluruh data seksi 2.1 - 2.7, riwayat file generated, dan bukti foto terkait laporan ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.` : ""}
+        confirmLabel="Hapus Laporan"
+        variant="destructive"
+        onConfirm={confirmDeleteReport}
+        onCancel={() => setDeletingReport(null)}
+      />
     </div>
   );
 }

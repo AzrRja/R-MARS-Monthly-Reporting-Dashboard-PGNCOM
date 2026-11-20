@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Files, FileText, FileDown } from "lucide-react";
+import { Files, FileText, FileDown, Eye } from "lucide-react";
 import { reportsApi } from "@/lib/api/reports";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { DocumentPreviewModal } from "@/components/ui/DocumentPreview";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
@@ -16,6 +17,7 @@ export default function FilesPage() {
   const [error, setError] = useState<string | null>(null);
   const [dlError, setDlError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<(ReportFile & { reportArea?: string }) | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -68,6 +70,10 @@ export default function FilesPage() {
   async function downloadPdf(f: ReportFile) {
     const pdfName = f.fileName.replace(/\.docx$/i, ".pdf");
     return downloadBlob(reportsApi.downloadPdf(f.reportId, f.id), pdfName, `${f.id}-pdf`);
+  }
+
+  async function previewPdf(f: ReportFile) {
+    return reportsApi.preview(f.reportId, f.id);
   }
 
   if (loading) {
@@ -142,6 +148,15 @@ export default function FilesPage() {
                         <div className="inline-flex items-center justify-end gap-2">
                           <Button
                             size="sm"
+                            variant="outline"
+                            onClick={() => setPreviewFile(f)}
+                            aria-label={`Preview ${f.fileName}`}
+                          >
+                            <Eye size={14} aria-hidden="true" />
+                            Preview
+                          </Button>
+                          <Button
+                            size="sm"
                             onClick={() => downloadWord(f)}
                             disabled={downloading === `${f.id}-word`}
                             aria-label={`Download Word ${f.fileName}`}
@@ -172,6 +187,17 @@ export default function FilesPage() {
       <p className="text-xs text-slate-500">
         Download uses reportId + fileId (compound ownership). No filesystem path exposed.
       </p>
+
+      {previewFile && (
+        <DocumentPreviewModal
+          open={!!previewFile}
+          title={`Preview ${previewFile.fileName}`}
+          fileName={previewFile.fileName}
+          loadPreview={() => previewPdf(previewFile)}
+          onClose={() => setPreviewFile(null)}
+          onDownload={() => downloadPdf(previewFile)}
+        />
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@ export type ReportStatus = "DRAFT" | "REVIEW" | "GENERATED" | "ARCHIVED" | "VALI
 
 export type Report = {
   id: string;
+  title?: string | null;
   region: string;
   area: string;
   periodStart: string;

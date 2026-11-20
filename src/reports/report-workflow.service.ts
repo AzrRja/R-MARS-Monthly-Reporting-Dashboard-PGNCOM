@@ -348,6 +348,29 @@ export class ReportWorkflowService {
   }
 
 
+  /**
+   * Preview payload for a generated file.
+   *
+   * Returns the document as a PDF buffer suitable for inline rendering (the
+   * browser can display PDFs natively). A stored PDF file is served as-is; a
+   * stored DOCX is rendered to PDF through the same Gotenberg pipeline used by
+   * `downloadPdf`, so the preview matches the downloadable PDF exactly.
+   */
+  async getFilePreview(reportId: string, fileId: string): Promise<{ fileName: string; mimeType: string; buffer: Buffer }> {
+    const file = await this.getFileInternal(reportId, fileId);
+    if ((file.fileType || '').toUpperCase() === 'PDF') {
+      try {
+        const buffer = this.storage
+          ? await this.storage.read(file.objectKey)
+          : await (await import('fs')).promises.readFile(file.objectKey);
+        return { fileName: file.fileName, mimeType: 'application/pdf', buffer };
+      } catch {
+        throw new BadRequestException({ code: 'FILE_NOT_FOUND', message: 'Generated file is missing on storage. Re-run Generate to recreate it.' });
+      }
+    }
+    return this.downloadPdf(reportId, fileId);
+  }
+
   /** R-01-7 Task D: PDF permits (scanned permit letters) for a report, oldest first. */
   private async loadPdfPermits(reportId: string): Promise<{ fileName: string; bytes: Buffer }[]> {
     let recs: any[] = [];

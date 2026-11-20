@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateReportDto, UpdateReportDto } from './dto/create-report.dto';
 import { AuditService } from '../audit/audit.service';
@@ -112,10 +112,71 @@ export class ReportsService {
   }
 
   async update(id: string, dto: UpdateReportDto, actor?: AuthActor, reqMeta?: { ipAddress?: string; userAgent?: string }) {
+    const before = await this.prisma.report.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Report not found');
+
     const data: Record<string, unknown> = {};
     if (dto.status !== undefined) data.status = dto.status as never;
     if (dto.generatedAt !== undefined) data.generatedAt = dto.generatedAt ? new Date(dto.generatedAt) : null;
-    const before = await this.prisma.report.findUnique({ where: { id } });
+    if (dto.title !== undefined) data.title = dto.title?.trim() || REPORT_TITLE;
+
+    let start = before.periodStart;
+    let end = before.periodEnd;
+    let periodChanged = false;
+
+    if (dto.periodStart !== undefined) {
+      start = new Date(dto.periodStart);
+      if (isNaN(start.getTime())) throw new BadRequestException('periodStart must be ISO date');
+      data.periodStart = start;
+      periodChanged = true;
+    }
+    if (dto.periodEnd !== undefined) {
+      end = new Date(dto.periodEnd);
+      if (isNaN(end.getTime())) throw new BadRequestException('periodEnd must be ISO date');
+      data.periodEnd = end;
+      periodChanged = true;
+    }
+    if (periodChanged && start >= end) {
+      throw new BadRequestException('periodStart must be < periodEnd');
+    }
+
+    let areaCode = before.area;
+    if (dto.area !== undefined && dto.area !== before.area) {
+      const areaRec = await this.prisma.area.findFirst({ where: { code: dto.area, isActive: true } });
+      if (!areaRec) throw new BadRequestException({ code: 'INVALID_AREA', message: 'area must be a valid active area code (see GET /areas)' });
+      data.area = areaRec.code;
+      areaCode = areaRec.code;
+    }
+
+    if (periodChanged || (dto.area !== undefined && dto.area !== before.area)) {
+      const dup = await this.prisma.report.findFirst({
+        where: {
+          id: { not: id },
+          area: areaCode,
+          periodStart: start,
+          periodEnd: end,
+        },
+        select: { id: true },
+      });
+      if (dup) throw new ConflictException({ code: 'REPORT_PERIOD_DUPLICATE', message: 'A report for this area and period already exists' });
+    }
+
+    if (dto.contractNumber !== undefined) {
+      if (dto.contractNumber != null && dto.contractNumber !== '') {
+        const compact = String(dto.contractNumber).trim().replace(/\s*([./])\s*/g, '$1');
+        const dotIdx = compact.indexOf('.');
+        const head = dotIdx === -1 ? '' : compact.slice(0, dotIdx);
+        const rest = dotIdx === -1 ? '' : compact.slice(dotIdx + 1);
+        const tail = rest.split('/');
+        if (!head || /[/.]/.test(head) || tail.length < 2 || tail.some(p => p.length === 0)) {
+          throw new BadRequestException({ code: 'INVALID_CONTRACT_NUMBER', message: 'contractNumber must look like seg1.seg2/seg3/seg4 with no empty segments' });
+        }
+        data.contractNumber = `${head}.${tail.join('/')}`;
+      } else {
+        data.contractNumber = null;
+      }
+    }
+
     const updated = await this.prisma.report.update({ where: { id }, data });
     if (dto.status === 'ARCHIVED') {
       await this.recordAudit('REPORT_ARCHIVED', id, { beforeStatus: (before as any)?.status ?? null, afterStatus: (updated as any).status, result: 'ARCHIVED' }, actor, reqMeta);
@@ -123,7 +184,9 @@ export class ReportsService {
     return updated;
   }
 
-  remove(id: string) {
+  async remove(id: string) {
+    const report = await this.prisma.report.findUnique({ where: { id } });
+    if (!report) throw new NotFoundException('Report not found');
     return this.prisma.report.delete({ where: { id } });
   }
 

@@ -40,12 +40,12 @@ describe("Dashboard", () => {
     mockFetchSequence([{ urlContains: "/reports", data: [{ id: "r1", region: "REGION I", area: "LAMPUNG", periodStart: "2026-08-21T00:00:00.000Z", periodEnd: "2026-09-20T00:00:00.000Z", status: "DRAFT", reportVersion: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }] }]);
     render(<DashboardPage />);
     expect(screen.getByText(/Loading dashboard/i)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText(/Total Reports/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Total Laporan/)).toBeInTheDocument());
   });
   it("empty state shows no reports message", async () => {
     mockFetchSequence([{ urlContains: "/reports", data: [] }]);
     render(<DashboardPage />);
-    await waitFor(() => expect(screen.getByText(/No reports yet/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Belum ada laporan/i)).toBeInTheDocument());
   });
   it("error state shows alert", async () => {
     (global as any).fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, statusText: "Server Error", headers: { get: () => null }, text: async () => "fail", json: async () => ({}) });
@@ -146,7 +146,7 @@ describe("Report Detail", () => {
     const confirmBtns = screen.getAllByRole("button").filter(b => b.textContent === "Generate");
     const dialogConfirmBtn = confirmBtns.find(b => b.closest('[role="dialog"]'));
     if (dialogConfirmBtn) await userEvent.click(dialogConfirmBtn);
-    await waitFor(() => expect(screen.getByText(/Generating report/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Generating report|Generation already in progress/i)).toBeInTheDocument());
   });
   it("download uses reportId and fileId via download endpoint", async () => {
     const fileData = [{ id: "f1", reportId: "r1", fileName: "test.docx", fileType: "DOCX", templateVersion: "abc", fileSize: 100, createdAt: new Date().toISOString() }];

@@ -1,5 +1,7 @@
+import sharp from 'sharp';
+
 export const EVIDENCE_MIME_ALLOW = ['image/png', 'image/jpeg'] as const;
-export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
+export const EVIDENCE_MAX_BYTES = 10 * 1024 * 1024; // 10MB input limit (will be compressed by sharp)
 
 export function detectImageKind(buf: Buffer): 'png' | 'jpeg' | null {
   if (buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
@@ -28,4 +30,55 @@ export function imageDimensions(buf: Buffer, kind: 'png' | 'jpeg'): { width: num
     return null;
   }
   return null;
+}
+
+export interface OptimizedImageResult {
+  buffer: Buffer;
+  mimeType: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+  size: number;
+  format: 'jpeg' | 'png';
+}
+
+/**
+ * Normalizes orientation (EXIF), resizes high-res camera photos to maximum 1400px bounding box,
+ * and compresses with mozjpeg (quality 82) or optimized PNG.
+ * Reduces 5MB-10MB mobile uploads down to ~80KB-200KB without visible quality loss in reports.
+ */
+export async function optimizeEvidenceImage(buf: Buffer): Promise<OptimizedImageResult> {
+  const instance = sharp(buf, { failOn: 'none' }).rotate();
+  const meta = await instance.metadata();
+
+  const MAX_DIM = 1400;
+  instance.resize({
+    width: MAX_DIM,
+    height: MAX_DIM,
+    fit: 'inside',
+    withoutEnlargement: true,
+  });
+
+  let outputBuffer: Buffer;
+  let mimeType: 'image/jpeg' | 'image/png';
+  let format: 'jpeg' | 'png';
+
+  if (meta.format === 'png' && meta.hasAlpha) {
+    outputBuffer = await instance.png({ compressionLevel: 9 }).toBuffer();
+    mimeType = 'image/png';
+    format = 'png';
+  } else {
+    outputBuffer = await instance.jpeg({ quality: 82, mozjpeg: true }).toBuffer();
+    mimeType = 'image/jpeg';
+    format = 'jpeg';
+  }
+
+  const finalMeta = await sharp(outputBuffer).metadata();
+  return {
+    buffer: outputBuffer,
+    mimeType,
+    format,
+    width: finalMeta.width || 0,
+    height: finalMeta.height || 0,
+    size: outputBuffer.length,
+  };
 }

@@ -20,8 +20,16 @@ export const sectionApi = {
     apiFetch<unknown>(`${base(reportId)}/2.2/${reportDeviceId}`, { method: "PATCH", body: JSON.stringify(dto) }),
   management: (reportId: string, reportDeviceId: string, dto: Record<string, string | null>) =>
     apiFetch<unknown>(`${base(reportId)}/2.3/${reportDeviceId}`, { method: "PATCH", body: JSON.stringify(dto) }),
+  batchManagement: (reportId: string, items: Array<{ reportDeviceId: string; data: Record<string, string | null> }>) =>
+    apiFetch<unknown>(`${base(reportId)}/2.3/batch`, { method: "PATCH", body: JSON.stringify({ items }) }),
+  pullPrevious: (reportId: string) =>
+    apiFetch<{ ok: boolean; message: string; updatedDevices: number; previousPeriod?: string }>(`${base(reportId)}/pull-previous`, { method: "POST" }),
   inspection: (reportId: string, reportDeviceId: string, dto: { parameterCode: string; status?: string | null; findingNote?: string | null }) =>
     apiFetch<unknown>(`${base(reportId)}/2.4/${reportDeviceId}`, { method: "PATCH", body: JSON.stringify(dto) }),
+  batchInspection: (reportId: string, items: Array<{ reportDeviceId: string; parameterCode: string; status?: string | null; findingNote?: string | null }>) =>
+    apiFetch<unknown>(`${base(reportId)}/2.4/batch`, { method: "PATCH", body: JSON.stringify({ items }) }),
+  setAllInspectionOk: (reportId: string) =>
+    apiFetch<{ ok: boolean; deviceCount: number; updatedCount: number }>(`${base(reportId)}/2.4/set-all-ok`, { method: "POST" }),
   correctiveCreate: (reportId: string, dto: Record<string, string | null>) =>
     apiFetch<unknown>(`${base(reportId)}/2.5`, { method: "POST", body: JSON.stringify(dto) }),
   correctiveDelete: (reportId: string, entryId: string) =>

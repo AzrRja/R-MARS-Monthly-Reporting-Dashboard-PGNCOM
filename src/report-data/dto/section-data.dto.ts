@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsOptional, IsIn, MaxLength, Matches, ValidateBy } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsIn, MaxLength, Matches, ValidateBy, IsArray, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 
 const NUMERIC_RE = /^(\d+(\.\d+)?|\.\d+)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -128,4 +129,47 @@ export class ScheduleLinkDto {
   url?: string | null;
   @IsOptional() @IsString() @MaxLength(256)
   displayName?: string | null;
+}
+
+export class BatchManagementItemDto {
+  @IsString()
+  @IsNotEmpty()
+  reportDeviceId!: string;
+
+  @ValidateNested()
+  @Type(() => DeviceManagementDto)
+  data!: DeviceManagementDto;
+}
+
+export class BatchDeviceManagementDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BatchManagementItemDto)
+  items!: BatchManagementItemDto[];
+}
+
+export class BatchInspectionItemDto {
+  @IsString()
+  @IsNotEmpty()
+  reportDeviceId!: string;
+
+  @IsString()
+  @IsIn(['OS', 'APP', 'CAMERA', 'LCD', 'NETWORK', 'CHARGE', 'MODULATION'])
+  parameterCode!: string;
+
+  @IsOptional()
+  @IsIn(['O', 'N'])
+  status?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  findingNote?: string | null;
+}
+
+export class BatchInspectionDto {
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BatchInspectionItemDto)
+  items!: BatchInspectionItemDto[];
 }

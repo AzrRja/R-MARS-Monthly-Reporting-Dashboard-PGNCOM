@@ -1,8 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthActor } from '../audit/audit-actions';
-import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW } from './evidence.util';
+import { detectImageKind, imageDimensions, EVIDENCE_MAX_BYTES, EVIDENCE_MIME_ALLOW, optimizeEvidenceImage } from './evidence.util';
 import { LocalFileStorage } from '../storage/file-storage';
 import { parseHmsSeconds, normalizeWholeSeconds } from '../common/time.util';
 import { isoToDisplay as toDisplay } from '../common/date.util';
@@ -144,6 +144,53 @@ export class ReportDataService {
     return row;
   }
 
+  async batchUpsertDeviceManagement(
+    reportId: string,
+    items: Array<{ reportDeviceId: string; data: Record<string, string | null | undefined> }>,
+    actor?: AuthActor,
+    meta?: Meta,
+  ) {
+    const fields = ['batteryLevelRaw', 'wifiCurrentRaw', 'wifiPrevRaw', 'wifiComparisonRaw', 'gsmCurrentRaw', 'gsmPrevRaw', 'gsmComparisonRaw', 'gsm80PctRaw'] as const;
+    const validatedItems: Array<{ reportDeviceId: string; data: Record<string, string | null> }> = [];
+
+    for (const item of items) {
+      await this.reportDevice(reportId, item.reportDeviceId);
+      const dto = item.data;
+      for (const f of fields) {
+        const v = dto[f];
+        if (v != null && typeof v !== 'string') throw new BadRequestException({ code: 'INVALID_VALUE', message: `${f} must be string or null` });
+        if (typeof v === 'string' && v.length > 64) throw new BadRequestException({ code: 'VALUE_TOO_LONG', message: `${f} max 64 chars` });
+      }
+      for (const f of MGMT_NUMERIC_FIELDS) {
+        if (!isNumericValue(dto[f])) throw new BadRequestException({ code: 'INVALID_NUMERIC', message: `${f} must be numeric (digits, optional decimals)` });
+      }
+      if (dto.batteryLevelRaw != null && dto.batteryLevelRaw !== '') {
+        const n = Number((dto.batteryLevelRaw as string).trim());
+        if (!Number.isFinite(n) || n < 0 || n > 100) throw new BadRequestException({ code: 'INVALID_BATTERY', message: 'batteryLevelRaw must be 0-100' });
+      }
+      for (const f of MGMT_COMPARATOR_FIELDS) {
+        if (!isComparator(dto[f])) throw new BadRequestException({ code: 'INVALID_COMPARATOR', message: `${f} must be < or >` });
+      }
+      if (!isQuotaFlag(dto.gsm80PctRaw)) throw new BadRequestException({ code: 'INVALID_QUOTA_FLAG', message: 'gsm80PctRaw must be <, >, O, or N' });
+
+      const data: Record<string, string | null> = {};
+      for (const f of fields) data[f] = (dto[f] as string) ?? null;
+      validatedItems.push({ reportDeviceId: item.reportDeviceId, data });
+    }
+
+    const rows = await this.prisma.$transaction(
+      validatedItems.map(item =>
+        this.prisma.deviceManagementEntry.upsert({
+          where: { reportId_reportDeviceId: { reportId, reportDeviceId: item.reportDeviceId } },
+          create: { reportId, reportDeviceId: item.reportDeviceId, ...item.data } as any,
+          update: { ...item.data } as any,
+        })
+      )
+    );
+    await this.record('2.3', reportId, actor, meta, { batchCount: validatedItems.length });
+    return rows;
+  }
+
   async upsertInspection(reportId: string, reportDeviceId: string, dto: { parameterCode: string; status?: string | null; findingNote?: string | null }, actor?: AuthActor, meta?: Meta) {
     await this.reportDevice(reportId, reportDeviceId);
     if (!(INSPECTION_PARAMS as readonly string[]).includes(dto.parameterCode)) {
@@ -160,6 +207,58 @@ export class ReportDataService {
     });
     await this.record('2.4', reportId, actor, meta, { reportDeviceId, parameterCode: dto.parameterCode });
     return row;
+  }
+
+  async batchUpsertInspection(
+    reportId: string,
+    items: Array<{ reportDeviceId: string; parameterCode: string; status?: string | null; findingNote?: string | null }>,
+    actor?: AuthActor,
+    meta?: Meta,
+  ) {
+    for (const item of items) {
+      await this.reportDevice(reportId, item.reportDeviceId);
+      if (!(INSPECTION_PARAMS as readonly string[]).includes(item.parameterCode)) {
+        throw new BadRequestException({ code: 'INVALID_PARAMETER', message: `parameterCode must be one of ${INSPECTION_PARAMS.join(', ')}` });
+      }
+      if (item.status !== undefined && item.status !== null && item.status !== '' && item.status !== 'O' && item.status !== 'N') {
+        throw new BadRequestException({ code: 'INVALID_STATUS', message: 'status must be O, N, or null (blank)' });
+      }
+      if (item.findingNote != null && item.findingNote.length > 2000) {
+        throw new BadRequestException({ code: 'NOTE_TOO_LONG', message: 'findingNote max 2000 chars' });
+      }
+    }
+
+    const rows = await this.prisma.$transaction(
+      items.map(item => {
+        const status = item.status === 'O' ? 'O' : item.status === 'N' ? 'N' : null;
+        return this.prisma.preventiveInspectionEntry.upsert({
+          where: { reportId_reportDeviceId_parameterCode: { reportId, reportDeviceId: item.reportDeviceId, parameterCode: item.parameterCode } },
+          create: { reportId, reportDeviceId: item.reportDeviceId, parameterCode: item.parameterCode, status, findingNote: item.findingNote ?? null },
+          update: { status, findingNote: item.findingNote ?? null },
+        });
+      })
+    );
+    await this.record('2.4', reportId, actor, meta, { batchCount: items.length });
+    return rows;
+  }
+
+  async setAllInspectionOk(reportId: string, actor?: AuthActor, meta?: Meta) {
+    const devices = await this.prisma.reportDevice.findMany({ where: { reportId }, select: { id: true } });
+    if (!devices.length) return { updatedCount: 0 };
+
+    const operations = devices.flatMap(d =>
+      INSPECTION_PARAMS.map(param =>
+        this.prisma.preventiveInspectionEntry.upsert({
+          where: { reportId_reportDeviceId_parameterCode: { reportId, reportDeviceId: d.id, parameterCode: param } },
+          create: { reportId, reportDeviceId: d.id, parameterCode: param, status: 'O' },
+          update: { status: 'O' },
+        })
+      )
+    );
+
+    await this.prisma.$transaction(operations);
+    await this.record('2.4', reportId, actor, meta, { setAllOk: true, deviceCount: devices.length, totalCount: operations.length });
+    return { ok: true, deviceCount: devices.length, updatedCount: operations.length };
   }
 
   async createCorrective(reportId: string, dto: { reportDeviceId?: string | null; entryDate?: string | null; aliasText?: string | null; locationText?: string | null; anomaly?: string | null; solution?: string | null; status?: string | null }, actor?: AuthActor, meta?: Meta) {
@@ -213,17 +312,19 @@ export class ReportDataService {
       throw new BadRequestException({ code: 'INVALID_SLOT_INDEX', message: 'slotIndex must be 0 or 1' });
     }
     if (!file?.buffer || file.size === 0) throw new BadRequestException({ code: 'FILE_REJECTED', message: 'image file is required' });
-    if (file.size > EVIDENCE_MAX_BYTES) throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'image max 5MB' });
+    if (file.size > EVIDENCE_MAX_BYTES) throw new BadRequestException({ code: 'FILE_TOO_LARGE', message: 'image max 10MB' });
     if (!(EVIDENCE_MIME_ALLOW as readonly string[]).includes(file.mimetype)) {
       throw new BadRequestException({ code: 'UNSUPPORTED_MIME', message: 'only image/png and image/jpeg are supported' });
     }
     const kind = detectImageKind(file.buffer);
     if (!kind) throw new BadRequestException({ code: 'INVALID_IMAGE', message: 'file signature is not PNG/JPEG — executable content rejected' });
-    const dims = imageDimensions(file.buffer, kind);
+
+    // Automatically optimize: resize to max 1400px, fix EXIF orientation, compress to compact JPEG/PNG
+    const optimized = await optimizeEvidenceImage(file.buffer);
     const safeBase = (file.originalname || 'evidence').split(/[/\\]/).pop()!.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'evidence';
-    const ext = kind === 'png' ? 'png' : 'jpg';
+    const ext = optimized.format === 'png' ? 'png' : 'jpg';
     const key = `evidence/${reportId}/${reportDeviceId}/${t.toLowerCase()}-s${slotIndex}-${Date.now()}-${safeBase}.${ext}`;
-    await this.storage.save(key, file.buffer);
+    await this.storage.save(key, optimized.buffer);
 
     // One row per (report, device, type, slot). The 4-column unique index is the
     // concurrency backstop: concurrent uploads to the SAME slot cannot both insert
@@ -233,8 +334,8 @@ export class ReportDataService {
     });
     const data = {
       fileName: safeBase, objectKey: key,
-      mimeType: kind === 'png' ? 'image/png' : 'image/jpeg', fileSize: file.buffer.length,
-      width: dims?.width ?? null, height: dims?.height ?? null, uploadedBy: actor?.userId ?? null,
+      mimeType: optimized.mimeType, fileSize: optimized.size,
+      width: optimized.width ?? null, height: optimized.height ?? null, uploadedBy: actor?.userId ?? null,
     };
     let row;
     if (previous) {
@@ -329,6 +430,116 @@ export class ReportDataService {
       corrective: corrective.map((c: any) => ({ ...c, entryDateDisplay: toDisplay(c.entryDate) })),
       scheduleLink: link,
       evidences: evidences.map((e: any) => ({ ...e, url: `/reports/${reportId}/evidence/${e.id}/file` })),
+    };
+  }
+
+  async pullPreviousPeriodData(reportId: string, actor?: AuthActor, meta?: Meta) {
+    const currentReport = await this.prisma.report.findUnique({
+      where: { id: reportId },
+      include: { reportDevices: true },
+    });
+    if (!currentReport) throw new NotFoundException('Report not found');
+
+    const previousReport = await this.prisma.report.findFirst({
+      where: {
+        area: currentReport.area,
+        id: { not: currentReport.id },
+        periodEnd: { lte: currentReport.periodStart },
+      },
+      orderBy: { periodEnd: 'desc' },
+      include: {
+        reportDevices: true,
+        scheduleEntries: true,
+        deviceManagements: true,
+      },
+    });
+
+    if (!previousReport) {
+      return {
+        ok: false,
+        message: 'Tidak ditemukan laporan periode sebelumnya untuk area ini.',
+        updatedDevices: 0,
+      };
+    }
+
+    let updatedMgmt = 0;
+    let updatedSched = 0;
+
+    for (const rd of currentReport.reportDevices) {
+      const prevRd = previousReport.reportDevices.find(
+        (p) =>
+          (rd.deviceId && p.deviceId === rd.deviceId) ||
+          (p.aliasNormalized && p.aliasNormalized === rd.aliasNormalized),
+      );
+      if (!prevRd) continue;
+
+      // 1. Seksi 2.3: Set previous values from previous report's current values
+      const prevMgmt = previousReport.deviceManagements.find(
+        (m) => m.reportDeviceId === prevRd.id,
+      );
+      if (prevMgmt && (prevMgmt.wifiCurrentRaw || prevMgmt.gsmCurrentRaw)) {
+        await this.prisma.deviceManagementEntry.upsert({
+          where: {
+            reportId_reportDeviceId: {
+              reportId: currentReport.id,
+              reportDeviceId: rd.id,
+            },
+          },
+          create: {
+            reportId: currentReport.id,
+            reportDeviceId: rd.id,
+            wifiPrevRaw: prevMgmt.wifiCurrentRaw,
+            gsmPrevRaw: prevMgmt.gsmCurrentRaw,
+          },
+          update: {
+            wifiPrevRaw: prevMgmt.wifiCurrentRaw,
+            gsmPrevRaw: prevMgmt.gsmCurrentRaw,
+          },
+        });
+        updatedMgmt++;
+      }
+
+      // 2. Seksi 2.1: Set plannedCurrent from previous report's plannedNext
+      const prevSched = previousReport.scheduleEntries.find(
+        (s) => s.reportDeviceId === prevRd.id,
+      );
+      if (prevSched && prevSched.plannedNext) {
+        await this.prisma.preventiveScheduleEntry.upsert({
+          where: {
+            reportId_reportDeviceId: {
+              reportId: currentReport.id,
+              reportDeviceId: rd.id,
+            },
+          },
+          create: {
+            reportId: currentReport.id,
+            reportDeviceId: rd.id,
+            plannedCurrent: prevSched.plannedNext,
+          },
+          update: {
+            plannedCurrent: prevSched.plannedNext,
+          },
+        });
+        updatedSched++;
+      }
+    }
+
+    await this.record('2.3', reportId, actor, meta, {
+      action: 'pull-previous',
+      previousReportId: previousReport.id,
+      updatedMgmt,
+      updatedSched,
+    });
+
+    const prevStartStr = previousReport.periodStart.toISOString().slice(0, 10);
+    const prevEndStr = previousReport.periodEnd.toISOString().slice(0, 10);
+
+    return {
+      ok: true,
+      previousReportId: previousReport.id,
+      previousPeriod: `${prevStartStr} s.d. ${prevEndStr}`,
+      updatedDevices: Math.max(updatedMgmt, updatedSched),
+      message: `Berhasil menyalin data dari laporan periode ${prevStartStr} s.d. ${prevEndStr} (${updatedMgmt} data kuota P-1, ${updatedSched} jadwal rencana).`,
     };
   }
 }

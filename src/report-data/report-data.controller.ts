@@ -9,7 +9,7 @@ import { AreaGuard } from '../devices/area.guard';
 import { actorFromRequest, requestMeta } from '../audit/audit-actions';
 import { THROTTLE_TTL } from '../common/throttle.config';
 import { ReportDataService } from './report-data.service';
-import { ScheduleEntryDto, CallDurationDto, DeviceManagementDto, InspectionDto, CorrectiveDto, ScheduleLinkDto } from './dto/section-data.dto';
+import { ScheduleEntryDto, CallDurationDto, DeviceManagementDto, InspectionDto, CorrectiveDto, ScheduleLinkDto, BatchDeviceManagementDto, BatchInspectionDto } from './dto/section-data.dto';
 import { EVIDENCE_MAX_BYTES } from './evidence.util';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -53,6 +53,15 @@ export class ReportDataController {
     return this.data.sectionData(reportId);
   }
 
+  @Post('pull-previous')
+  @Roles('ADMIN', 'PIC')
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_TTL } })
+  async pullPrevious(@Param('reportId') reportId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    const { actor, meta } = ctx(req);
+    return this.data.pullPreviousPeriodData(reportId, actor, meta);
+  }
+
   @Patch('2.1/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
@@ -71,6 +80,15 @@ export class ReportDataController {
     return this.data.upsertCallDuration(reportId, reportDeviceId, dto, actor, meta);
   }
 
+  @Patch('2.3/batch')
+  @Roles('ADMIN', 'PIC')
+  @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
+  async batchManagement(@Param('reportId') reportId: string, @Body() dto: BatchDeviceManagementDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    const { actor, meta } = ctx(req);
+    return this.data.batchUpsertDeviceManagement(reportId, dto.items as any, actor, meta);
+  }
+
   @Patch('2.3/:reportDeviceId')
   @Roles('ADMIN', 'PIC')
   @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
@@ -78,6 +96,24 @@ export class ReportDataController {
     await this.assertReportAreaAccess(reportId, req.user);
     const { actor, meta } = ctx(req);
     return this.data.upsertDeviceManagement(reportId, reportDeviceId, { ...(dto as Record<string, string | null | undefined>) }, actor, meta);
+  }
+
+  @Post('2.4/set-all-ok')
+  @Roles('ADMIN', 'PIC')
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_TTL } })
+  async setAllInspectionOk(@Param('reportId') reportId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    const { actor, meta } = ctx(req);
+    return this.data.setAllInspectionOk(reportId, actor, meta);
+  }
+
+  @Patch('2.4/batch')
+  @Roles('ADMIN', 'PIC')
+  @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
+  async batchInspection(@Param('reportId') reportId: string, @Body() dto: BatchInspectionDto, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    const { actor, meta } = ctx(req);
+    return this.data.batchUpsertInspection(reportId, dto.items, actor, meta);
   }
 
   @Patch('2.4/:reportDeviceId')
@@ -117,7 +153,7 @@ export class ReportDataController {
 
   @Post('2.7/:reportDeviceId/evidence')
   @Roles('ADMIN', 'PIC')
-  @Throttle({ default: { limit: 30, ttl: THROTTLE_TTL } })
+  @Throttle({ default: { limit: 120, ttl: THROTTLE_TTL } })
   @evidenceUpload()
   async uploadEvidence(
     @Param('reportId') reportId: string,

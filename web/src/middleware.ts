@@ -17,6 +17,7 @@ function getCspHeader(): string {
     "media-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src ${connectSrc}`,
+    "frame-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
     "frame-ancestors 'none'",

@@ -40,5 +40,25 @@ export class UpdateReportDto {
 
   @IsDateString()
   @IsOptional()
+  periodStart?: string;
+
+  @IsDateString()
+  @IsOptional()
+  periodEnd?: string;
+
+  @IsString()
+  @IsOptional()
+  contractNumber?: string | null;
+
+  @IsString()
+  @IsOptional()
+  title?: string | null;
+
+  @IsString()
+  @IsOptional()
+  area?: string;
+
+  @IsDateString()
+  @IsOptional()
   generatedAt?: string | null;
 }

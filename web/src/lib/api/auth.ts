@@ -14,8 +14,8 @@ export const authApi = {
   logout: () => apiFetch<{ ok: boolean }>(`/auth/logout`, { method: "POST" }),
 };
 
-export function roleCan(role: string | undefined, action: "generate" | "validate" | "import" | "archive" | "create"): boolean {
+export function roleCan(role: string | undefined, action: "generate" | "validate" | "import" | "archive" | "create" | "edit" | "delete"): boolean {
   if (role === "ADMIN") return true;
-  if (role === "PIC") return action === "generate" || action === "validate";
+  if (role === "PIC") return action === "generate" || action === "validate" || action === "edit" || action === "delete";
   return false;
 }

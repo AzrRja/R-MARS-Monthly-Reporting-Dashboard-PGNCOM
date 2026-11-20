@@ -21,7 +21,15 @@ export const reportsApi = {
   create: (dto: { region: string; area: string; periodStart: string; periodEnd: string; contractNumber?: string | null; templateVersion?: string | null }) =>
     apiFetch<Report>(`/reports`, { method: "POST", body: JSON.stringify(dto) }),
   template: () => apiFetch<TemplateIdentity>(`/templates/active`),
-  update: (id: string, dto: { status?: string }) => apiFetch<Report>(`/reports/${id}`, { method: "PATCH", body: JSON.stringify(dto) }),
+  update: (id: string, dto: {
+    status?: string;
+    periodStart?: string;
+    periodEnd?: string;
+    contractNumber?: string | null;
+    title?: string | null;
+    area?: string;
+    generatedAt?: string | null;
+  }) => apiFetch<Report>(`/reports/${id}`, { method: "PATCH", body: JSON.stringify(dto) }),
   remove: (id: string) => apiFetch<void>(`/reports/${id}`, { method: "DELETE" }),
   snapshot: (id: string) => apiFetch<ReportDevice[]>(`/reports/${id}/snapshot`, { method: "POST" }),
   assembly: (id: string) => apiFetch<unknown>(`/reports/${id}/assembly`),
@@ -31,5 +39,6 @@ export const reportsApi = {
   fileOne: (reportId: string, fileId: string) => apiFetch<ReportFile>(`/reports/${reportId}/files/${fileId}`),
   download: (reportId: string, fileId: string) => apiDownload(`/reports/${reportId}/files/${fileId}/download`),
   downloadPdf: (reportId: string, fileId: string) => apiDownload(`/reports/${reportId}/files/${fileId}/pdf`),
+  preview: (reportId: string, fileId: string) => apiDownload(`/reports/${reportId}/files/${fileId}/preview`),
   generateDocx: (id: string) => apiFetch<unknown>(`/reports/${id}/generate-docx`, { method: "POST" }),
 };

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../prisma/prisma.service';
 import { LocalFileStorage } from '../storage/file-storage';
 import { PERMIT_MAX_BYTES, PERMIT_MIME_ALLOW, detectPermitKind, PERMIT_KIND_MIME, PERMIT_KIND_EXT } from './permit.util';
+import { optimizeEvidenceImage } from '../report-data/evidence.util';
 
 export interface PermitAttachmentView {
   id: string;
@@ -58,12 +59,23 @@ export class AttachmentsService {
       throw new BadRequestException({ code: 'UNSUPPORTED_MIME', message: 'permit must be application/pdf, image/jpeg, or image/png' });
     }
 
+    let bytesToSave = file.buffer;
+    let finalMimeType = mimeType;
+    let finalExt = PERMIT_KIND_EXT[kind];
+
+    if (kind === 'png' || kind === 'jpeg') {
+      const opt = await optimizeEvidenceImage(file.buffer);
+      bytesToSave = opt.buffer;
+      finalMimeType = opt.mimeType;
+      finalExt = opt.format === 'png' ? 'png' : 'jpg';
+    }
+
     const safeBase = (file.originalname || 'permit').split(/[/\\]/).pop()!.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100) || 'permit';
     // Server-generated key. `safeJoin` in LocalFileStorage additionally blocks
     // any traversal, so even a hostile reportId cannot escape the storage root.
-    const objectKey = `permits/${reportId}/${Date.now()}-${safeBase}.${PERMIT_KIND_EXT[kind]}`;
+    const objectKey = `permits/${reportId}/${Date.now()}-${safeBase}.${finalExt}`;
 
-    const storedPath = await this.storage.save(objectKey, file.buffer);
+    const storedPath = await this.storage.save(objectKey, bytesToSave);
 
     try {
       const row = await this.prisma.permitAttachment.create({
@@ -71,8 +83,8 @@ export class AttachmentsService {
           reportId,
           fileName: safeBase,
           objectKey: storedPath,
-          mimeType,
-          fileSize: file.buffer.length,
+          mimeType: finalMimeType,
+          fileSize: bytesToSave.length,
           uploadedBy: uploadedBy ?? null,
         },
       });

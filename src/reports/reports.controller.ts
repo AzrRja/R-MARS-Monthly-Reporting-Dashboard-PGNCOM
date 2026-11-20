@@ -18,11 +18,17 @@ export class ReportsController {
     if (!report) throw new NotFoundException('Report not found');
     return report;
   }
-  @Patch(':id') @Roles('ADMIN') update(@Param('id') id: string, @Body() dto: UpdateReportDto, @Req() req: any) {
+  @Patch(':id') @Roles('ADMIN', 'PIC') async update(@Param('id') id: string, @Body() dto: UpdateReportDto, @Req() req: any) {
+    const report = await this.reportsService.findOne(id, req.user);
+    if (!report) throw new ForbiddenException('No access to this report');
     const actor = actorFromRequest(req);
     return this.reportsService.update(id, dto, { userId: actor.userId, role: actor.role, username: actor.username }, requestMeta(req));
   }
-  @Delete(':id') @Roles('ADMIN') remove(@Param('id') id: string) { return this.reportsService.remove(id); }
+  @Delete(':id') @Roles('ADMIN', 'PIC') async remove(@Param('id') id: string, @Req() req: any) {
+    const report = await this.reportsService.findOne(id, req.user);
+    if (!report) throw new ForbiddenException('No access to this report');
+    return this.reportsService.remove(id);
+  }
   @Post(':id/snapshot') @Roles('ADMIN', 'PIC') async snapshot(@Param('id') id: string, @Req() req: any) {
     const report = await this.reportsService.findOne(id, req.user);
     if (!report) throw new ForbiddenException('No access to this report');

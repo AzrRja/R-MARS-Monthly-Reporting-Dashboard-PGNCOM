@@ -1,4 +1,4 @@
-export const HMS_RE = /^(\d+):([0-5]\d):([0-5]\d)$/;
+export const HMS_RE = /^(\d{1,4}):([0-5]\d):([0-5]\d)$/;
 export const SECONDS_RE = /^\d+$/;
 export const DURATION_ERROR_MSG = "Enter a valid duration in HH:MM:SS. Hours must be 0 or greater; minutes and seconds must be 00–59.";
 
@@ -27,8 +27,8 @@ export function validateDurationDraft(v: { h: string; m: string; s: string }): {
   if (h === "" || m === "" || s === "") {
     return { valid: false, empty: false, error: DURATION_ERROR_MSG };
   }
-  // Hours: non-negative integer >= 0, no arbitrary upper limit (e.g. 100:00:00 is valid)
-  if (!/^\d+$/.test(h) || Number(h) < 0) {
+  // Hours: integer 0 through 999
+  if (!/^\d+$/.test(h) || Number(h) < 0 || Number(h) > 999) {
     return { valid: false, empty: false, error: DURATION_ERROR_MSG };
   }
   // Minutes: integer 0 through 59

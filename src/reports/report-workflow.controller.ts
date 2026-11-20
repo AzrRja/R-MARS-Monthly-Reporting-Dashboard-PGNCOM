@@ -73,4 +73,13 @@ export class ReportWorkflowController {
     res.set({ 'Content-Type': mimeType, 'Content-Disposition': `attachment; filename="${fileName}"`, 'Content-Length': buffer.length });
     res.send(buffer);
   }
+
+  @Get(':id/files/:fileId/preview')
+  @Roles('ADMIN', 'PIC', 'VIEWER')
+  async preview(@Param('id') id: string, @Param('fileId') fileId: string, @Req() req: any, @Res() res: Response) {
+    await this.assertArea(id, req.user);
+    const { fileName, mimeType, buffer } = await this.workflow.getFilePreview(id, fileId);
+    res.set({ 'Content-Type': mimeType, 'Content-Disposition': `inline; filename="${fileName}"`, 'Content-Length': buffer.length });
+    res.send(buffer);
+  }
 }
