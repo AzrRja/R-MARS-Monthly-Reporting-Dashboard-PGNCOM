@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { toast } from "@/components/ui/Toast";
+import { SectionNoteCard } from "./SectionNoteCard";
 
 function useSave() {
   const [saving, setSaving] = useState(false);
@@ -53,7 +54,7 @@ function handleGridKeyDown(
 const inputCls = "mt-1 w-full border rounded px-2 py-1 text-sm";
 const labelCls = "block text-xs text-slate-600";
 
-export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void }) {
+export function Section21Editor({ reportId, rows, canEdit, onSaved, note }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [viewMode, setViewMode] = useState<"spreadsheet" | "card">("spreadsheet");
   const [filterText, setFilterText] = useState("");
   const [draft, setDraft] = useState<Record<string, any>>({});
@@ -522,6 +523,18 @@ export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.1"
+            title="Catatan Section 2.1 — Preventive Schedule"
+            description="Opsional — default kosong. Catatan atau penjelasan terkait jadwal pemeliharaan berkala perangkat."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
@@ -530,7 +543,7 @@ export function Section21Editor({ reportId, rows, canEdit, onSaved }: { reportId
 import { HMS_RE, parseHMS, formatHMS, validateDurationDraft } from "@/lib/report/duration";
 import { MGMT_NUMERIC, MGMT_COMPARATORS, NUMERIC_RE_UI, QUOTA_OPTIONS, PARAMS, EVIDENCE_SLOTS } from "@/lib/report/section-config";
 
-export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { reportId: string; rows: any[]; total: string | null; canEdit: boolean; onSaved: () => void }) {
+export function Section22Editor({ reportId, rows, total, canEdit, onSaved, note }: { reportId: string; rows: any[]; total: string | null; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [viewMode, setViewMode] = useState<"spreadsheet" | "card">("spreadsheet");
   const [filterText, setFilterText] = useState("");
   const [draft, setDraft] = useState<Record<string, { h: string; m: string; s: string }>>({});
@@ -672,7 +685,28 @@ export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { r
     }
     return Number(total) || 0;
   })();
-  const { h: th, m: tm, s: ts } = formatHMS(totalSecs);
+
+  // Real-time calculated total duration from all rows including any active drafts
+  const liveTotalSecs = useMemo(() => {
+    let sum = 0;
+    let hasAny = false;
+    for (const r of rows) {
+      const val = draft[r.reportDeviceId] ?? cur(r);
+      if (val.h || val.m || val.s) {
+        sum += parseHMS(val.h, val.m, val.s);
+        hasAny = true;
+      }
+    }
+    if (!hasAny && totalSecs > 0) return totalSecs;
+    return sum;
+  }, [rows, draft, totalSecs]);
+
+  const { h: th, m: tm, s: ts } = formatHMS(liveTotalSecs);
+  const totalFormattedHMS = `${th}:${tm}:${ts}`;
+  const totalHoursInt = Math.floor(liveTotalSecs / 3600);
+  const totalMinutesInt = Math.floor((liveTotalSecs % 3600) / 60);
+  const totalSecondsInt = liveTotalSecs % 60;
+  const totalHumanText = `${totalHoursInt} Jam ${totalMinutesInt} Menit ${totalSecondsInt} Detik`;
 
   return (
     <Card>
@@ -680,7 +714,21 @@ export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { r
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-900">Section 2.2 — Call Duration</h2>
-            <p className="text-xs text-slate-500">Durasi panggilan (HH:MM:SS) per perangkat. Total: <span data-testid="call-total" className="font-mono font-bold text-slate-800">{total != null ? `${th}:${tm}:${ts}` : "—"}</span></p>
+            <p className="text-xs text-slate-500">Durasi panggilan per perangkat.</p>
+            <div className="flex flex-wrap items-center gap-2 mt-1.5">
+              <span className="text-xs font-semibold text-slate-600">Total Waktu:</span>
+              <span
+                data-testid="call-total"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs"
+                title={`Total waktu pemakaian: ${totalHumanText}`}
+              >
+                <Clock className="h-3.5 w-3.5 text-blue-600" />
+                <span>{totalFormattedHMS}</span>
+                <span className="font-sans font-medium text-[11px] text-blue-600/90 hidden sm:inline">
+                  ({totalHumanText})
+                </span>
+              </span>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-auto">
@@ -870,6 +918,34 @@ export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { r
                   })
                 )}
               </tbody>
+              <tfoot className="bg-slate-50/95 font-semibold text-slate-900 border-t-2 border-slate-300 sticky bottom-0 z-20 shadow-[0_-2px_6px_rgba(0,0,0,0.04)]">
+                <tr>
+                  <td className="px-3 py-2.5 sticky left-0 bg-slate-50 z-30 border-r border-slate-200 max-w-[125px] sm:max-w-none shadow-[2px_0_5px_-1px_rgba(0,0,0,0.06)]">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 uppercase tracking-wide text-[11px]">Total</span>
+                      <span className="text-[10px] font-normal text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded-full">
+                        {rows.length} perangkat
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-2 py-2.5 text-center">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-white px-3 py-1 rounded-md border border-slate-200 shadow-2xs">
+                      <Clock className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                      <span className="font-semibold text-slate-900">{totalHumanText}</span>
+                    </span>
+                  </td>
+                  <td className="px-2 py-2.5 text-center font-mono font-bold text-slate-900">
+                    <span className="inline-block px-2.5 py-1 rounded-md bg-blue-100/90 text-blue-900 border border-blue-300 text-xs shadow-2xs">
+                      {totalFormattedHMS}
+                    </span>
+                  </td>
+                  {canEdit && (
+                    <td className="px-2 py-2.5 text-center text-[10px] text-slate-500 font-normal">
+                      <span className="text-emerald-700 font-semibold">Tersimpan</span>
+                    </td>
+                  )}
+                </tr>
+              </tfoot>
             </table>
           </div>
           </div>
@@ -983,15 +1059,82 @@ export function Section22Editor({ reportId, rows, total, canEdit, onSaved }: { r
                 </div>
               ))
             )}
+            {filteredRows.length > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-gradient-to-r from-blue-50/80 via-sky-50/60 to-indigo-50/80 border-2 border-blue-200 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+                    <Clock className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">
+                      Total Waktu Pemakaian Seluruh Perangkat
+                    </div>
+                    <div className="text-base sm:text-lg font-black font-mono text-slate-900 flex flex-wrap items-center gap-2">
+                      <span>{totalFormattedHMS}</span>
+                      <span className="text-xs font-semibold font-sans px-2 py-0.5 rounded-md bg-blue-100 text-blue-800">
+                        {totalHumanText}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Kalkulasi otomatis dari <strong>{rows.length} perangkat</strong> Radio POC
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        {/* Box Hasil Total Waktu Pemakaian Call Duration */}
+        <div className="rounded-xl border border-blue-200/90 bg-gradient-to-br from-blue-50/90 via-sky-50/50 to-white p-4 shadow-xs mt-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-2xs mt-0.5">
+                <Clock className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                    Hasil Total Waktu Pemakaian (Call Duration)
+                  </span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">
+                    {rows.length} Perangkat
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                  <span className="font-mono text-2xl font-black text-slate-900 tracking-tight">
+                    {totalFormattedHMS}
+                  </span>
+                  <span className="text-sm font-semibold text-slate-700 font-sans">
+                    ({totalHumanText})
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  <strong>Catatan Laporan Resmi:</strong> "Total waktu pemakaian seluruh perangkat Radio POC dalam satu periode {totalHumanText}"
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.2"
+            title="Keterangan Tambahan Section 2.2 — Call Duration"
+            description="Opsional — default kosong. Keterangan ini mengisi bagian 'Keterangan tambahan, jika ada:' di bawah tabel Call Duration pada laporan resmi Word/PDF."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void }) {
+export function Section23Editor({ reportId, rows, canEdit, onSaved, note }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [viewMode, setViewMode] = useState<"spreadsheet" | "card">("spreadsheet");
   const [filterText, setFilterText] = useState("");
   const [draft, setDraft] = useState<Record<string, any>>({});
@@ -1703,12 +1846,24 @@ export function Section23Editor({ reportId, rows, canEdit, onSaved }: { reportId
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.3"
+            title="Catatan Section 2.3 — Device Management"
+            description="Opsional — default kosong. Catatan atau penjelasan status baterai dan penggunaan data perangkat."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-export function Section24Editor({ reportId, rows, canEdit, onSaved }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void }) {
+export function Section24Editor({ reportId, rows, canEdit, onSaved, note }: { reportId: string; rows: any[]; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [viewMode, setViewMode] = useState<"spreadsheet" | "card">("spreadsheet");
   const [filterText, setFilterText] = useState("");
   const { saving, msg, run } = useSave();
@@ -2043,12 +2198,24 @@ export function Section24Editor({ reportId, rows, canEdit, onSaved }: { reportId
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.4"
+            title="Catatan Section 2.4 — Preventive Inspection"
+            description="Opsional — default kosong. Catatan umum hasil inspeksi parameter perangkat (O/N)."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-export function Section25Editor({ reportId, rows, devices, canEdit, onSaved }: { reportId: string; rows?: any[]; devices?: any[]; canEdit: boolean; onSaved: () => void }) {
+export function Section25Editor({ reportId, rows, devices, canEdit, onSaved, note }: { reportId: string; rows?: any[]; devices?: any[]; canEdit: boolean; onSaved: () => void; note?: string }) {
   rows = rows ?? [];
   devices = devices ?? [];
   const [form, setForm] = useState({ reportDeviceId: "", entryDate: "", anomaly: "", solution: "", status: "" });
@@ -2202,12 +2369,24 @@ export function Section25Editor({ reportId, rows, devices, canEdit, onSaved }: {
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.5"
+            title="Keterangan Tambahan Section 2.5 — Corrective Maintenance"
+            description="Opsional — default kosong. Keterangan ini mengisi bagian 'Keterangan tambahan, jika ada:' di bawah tabel Corrective Maintenance pada laporan resmi Word/PDF."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-export function Section26Editor({ reportId, link, canEdit, onSaved }: { reportId: string; link: any; canEdit: boolean; onSaved: () => void }) {
+export function Section26Editor({ reportId, link, canEdit, onSaved, note }: { reportId: string; link: any; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [url, setUrl] = useState(link?.url ?? "");
   const { saving, msg, run } = useSave();
   return (
@@ -2249,6 +2428,18 @@ export function Section26Editor({ reportId, link, canEdit, onSaved }: { reportId
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.6"
+            title="Catatan Section 2.6 — Schedule Realization"
+            description="Opsional — default kosong. Catatan tambahan terkait realisasi jadwal di tautan SharePoint."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );
@@ -2397,13 +2588,16 @@ function EvidenceSlot({ reportId, device, category, currents, canEdit, saving, o
   );
 }
 
-export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved }: { reportId: string; devices?: any[]; evidences?: any[]; canEdit: boolean; onSaved: () => void }) {
+export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved, note }: { reportId: string; devices?: any[]; evidences?: any[]; canEdit: boolean; onSaved: () => void; note?: string }) {
   const [filterText, setFilterText] = useState("");
-  const normalizedDevices = (devices ?? []).map((d: any) => ({
-    ...d,
-    reportDeviceId: d.reportDeviceId || d.id || "",
-  }));
-  evidences = evidences ?? [];
+  const normalizedDevices = useMemo(
+    () =>
+      (devices ?? []).map((d: any) => ({
+        ...d,
+        reportDeviceId: d.reportDeviceId || d.id || "",
+      })),
+    [devices],
+  );
   const { saving, msg, run } = useSave();
 
   const filteredDevices = useMemo(() => {
@@ -2416,8 +2610,17 @@ export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved
     );
   }, [normalizedDevices, filterText]);
 
+  const evidenceMap = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const e of evidences ?? []) {
+      const key = `${e.reportDeviceId}|${e.evidenceType}|${e.slotIndex ?? 0}`;
+      if (!map.has(key)) map.set(key, e);
+    }
+    return map;
+  }, [evidences]);
+
   const bySlot = (deviceId: string, type: string, slotIndex: number) =>
-    evidences!.find((e: any) => e.reportDeviceId === deviceId && e.evidenceType === type && (e.slotIndex ?? 0) === slotIndex);
+    evidenceMap.get(`${deviceId}|${type}|${slotIndex}`);
   return (
     <Card>
       <CardHeader>
@@ -2505,6 +2708,18 @@ export function Section27Editor({ reportId, devices, evidences, canEdit, onSaved
           </div>
         )}
         {msg && <div role="status" className="text-xs text-slate-600 font-medium">{msg}</div>}
+
+        <div className="mt-4">
+          <SectionNoteCard
+            reportId={reportId}
+            sectionKey="2.7"
+            title="Rekomendasi & Catatan Section 2.7 / Penutup"
+            description="Opsional — default kosong. Catatan ini mengisi bagian 'Rekomendasi' pada bagian Penutup laporan resmi Word/PDF."
+            initialNote={note}
+            canEdit={canEdit}
+            onSaved={onSaved}
+          />
+        </div>
       </CardContent>
     </Card>
   );

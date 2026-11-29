@@ -13,6 +13,29 @@ export class Section22Service {
   inject(doc: Document, reportDevices: S22Device[], rows?: S22Row[], totalRaw?: string | null) {
     const t3 = this.tpl.findTableBySignature(doc, 4, 15);
     if (!t3) throw new Error('T3 Section 2.2 not found');
+
+    // Section 2.2 heading starts on a fresh page per official template budget (Page 17)
+    // so Table 3 never splits across the page margin with stranded headers.
+    let prev = t3.previousSibling;
+    while (prev) {
+      if ((prev as Element).nodeName === 'w:p') {
+        const text = Array.from((prev as Element).getElementsByTagName('w:t')).map(t => t.textContent || '').join('');
+        if (text.includes('Call Duration')) {
+          let pPr = (prev as Element).getElementsByTagName('w:pPr')[0];
+          if (!pPr) {
+            pPr = doc.createElement('w:pPr');
+            (prev as Element).insertBefore(pPr, (prev as Element).firstChild);
+          }
+          if (!pPr.getElementsByTagName('w:pageBreakBefore')[0]) {
+            const pbb = doc.createElement('w:pageBreakBefore');
+            pPr.insertBefore(pbb, pPr.firstChild);
+          }
+          break;
+        }
+      }
+      prev = prev.previousSibling;
+    }
+
     // T.7.1: expand data rows beyond the 13-row baseline; footerRows=1 keeps
     // the Total row last (clones insert BEFORE it, never clone it).
     const dataRows = this.tpl.ensureDataRows(t3, 1, 1, Math.max(reportDevices.length, 1));

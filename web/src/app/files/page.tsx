@@ -79,8 +79,8 @@ export default function FilesPage() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <span className="sr-only">Loading files…</span>
-        <PageHeader title="Generated Files" description="Generated DOCX/PDF artifacts across reports." />
+        <span className="sr-only">Loading files… Memuat dokumen…</span>
+        <PageHeader title="File Dokumen Laporan" description="Arsip dokumen resmi Word (DOCX) dan PDF hasil penerbitan laporan (Generated Files)." />
         <Card>
           <CardContent className="p-4">
             <SkeletonRows rows={6} />
@@ -93,8 +93,8 @@ export default function FilesPage() {
   if (error) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Generated Files" description="Generated DOCX/PDF artifacts across reports." />
-        <ErrorAlert message={`Failed to load: ${error}`} />
+        <PageHeader title="File Dokumen Laporan" description="Arsip dokumen resmi Word (DOCX) dan PDF hasil penerbitan laporan (Generated Files)." />
+        <ErrorAlert message={`Gagal memuat dokumen: ${error}`} />
       </div>
     );
   }
@@ -102,9 +102,9 @@ export default function FilesPage() {
   return (
     <div className="rp-animate-in space-y-6">
       <PageHeader
-        title="Generated Files"
-        description="Generated DOCX/PDF artifacts across reports."
-        actions={files.length > 0 && <span className="text-xs text-slate-500">{files.length} files</span>}
+        title="File Dokumen Laporan"
+        description="Arsip dokumen resmi Word (DOCX) dan PDF hasil penerbitan laporan (Generated Files)."
+        actions={files.length > 0 && <span className="text-xs text-slate-500 font-medium">{files.length} dokumen</span>}
       />
       {dlError && <ErrorAlert message={dlError} />}
       {files.length === 0 ? (
@@ -112,8 +112,8 @@ export default function FilesPage() {
           <CardContent>
             <EmptyState
               icon={<Files size={22} aria-hidden="true" />}
-              title="No generated files."
-              description="Generated reports will appear here."
+              title="Belum ada file dokumen."
+              description="Dokumen laporan yang telah diterbitkan akan muncul di sini."
             />
           </CardContent>
         </Card>
@@ -124,12 +124,12 @@ export default function FilesPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    <th className="px-4 py-3">Filename</th>
-                    <th className="px-4 py-3">Report</th>
-                    <th className="px-4 py-3">Version</th>
-                    <th className="px-4 py-3">Size</th>
-                    <th className="px-4 py-3">Created</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="px-4 py-3">Nama File</th>
+                    <th className="px-4 py-3">Laporan</th>
+                    <th className="px-4 py-3">Versi</th>
+                    <th className="px-4 py-3">Ukuran</th>
+                    <th className="px-4 py-3">Dibuat</th>
+                    <th className="px-4 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -142,7 +142,7 @@ export default function FilesPage() {
                         {f.fileSize ? `${(f.fileSize / 1024).toFixed(0)} KB` : "-"}
                       </td>
                       <td className="px-4 py-3 tabular-nums text-slate-600">
-                        {new Date(f.createdAt).toLocaleDateString()}
+                        {new Date(f.createdAt).toLocaleDateString("id-ID")}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
@@ -153,7 +153,7 @@ export default function FilesPage() {
                             aria-label={`Preview ${f.fileName}`}
                           >
                             <Eye size={14} aria-hidden="true" />
-                            Preview
+                            Pratinjau
                           </Button>
                           <Button
                             size="sm"
@@ -162,7 +162,7 @@ export default function FilesPage() {
                             aria-label={`Download Word ${f.fileName}`}
                           >
                             <FileText size={14} aria-hidden="true" />
-                            {downloading === `${f.id}-word` ? "Downloading…" : "Download Word"}
+                            {downloading === `${f.id}-word` ? "Mengunduh…" : "Unduh Word"}
                           </Button>
                           <Button
                             size="sm"
@@ -172,7 +172,7 @@ export default function FilesPage() {
                             aria-label={`Download PDF ${f.fileName}`}
                           >
                             <FileDown size={14} aria-hidden="true" />
-                            {downloading === `${f.id}-pdf` ? "Downloading…" : "Download PDF"}
+                            {downloading === `${f.id}-pdf` ? "Mengunduh…" : "Unduh PDF"}
                           </Button>
                         </div>
                       </td>
@@ -185,7 +185,7 @@ export default function FilesPage() {
         </Card>
       )}
       <p className="text-xs text-slate-500">
-        Download uses reportId + fileId (compound ownership). No filesystem path exposed.
+        Pengunduhan dokumen menggunakan verifikasi compound ownership (reportId + fileId). Aman tanpa ekspos path sistem berkas.
       </p>
 
       {previewFile && (

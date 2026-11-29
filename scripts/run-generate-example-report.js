@@ -8,7 +8,7 @@ async function main() {
   const loginRes = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'Admin@123' }),
+    body: JSON.stringify({ username: 'admin', password: 'admin123' }),
   });
   if (!loginRes.ok) throw new Error(`Login failed: ${loginRes.status} ${await loginRes.text()}`);
   const cookieHeader = loginRes.headers.get('set-cookie');
@@ -22,16 +22,20 @@ async function main() {
       Cookie: cookie,
       ...(options.headers || {}),
     };
-    const res = await fetch(`${BASE}${urlPath}`, { ...options, headers });
+    let res = await fetch(`${BASE}${urlPath}`, { ...options, headers });
+    if (res.status === 429) {
+      await new Promise(r => setTimeout(r, 1200));
+      res = await fetch(`${BASE}${urlPath}`, { ...options, headers });
+    }
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch { data = text; }
     return { ok: res.ok, status: res.status, data };
   }
 
-  // Create an exemplary period, e.g. 21 Februari 2027 s.d. 20 Maret 2027
-  const periodStart = '2027-02-21';
-  const periodEnd = '2027-03-20';
+  // Create an exemplary period: 21 September 2026 s.d. 20 Oktober 2026
+  const periodStart = '2026-09-21';
+  const periodEnd = '2026-10-20';
 
   console.log(`\n=== 2. Create or Find Example Report for LAMPUNG (${periodStart} s.d. ${periodEnd}) ===`);
   const reportPayload = {
@@ -93,7 +97,7 @@ async function main() {
     process.stdout.write(`[${i + 1}/${devices.length}] Mengisi data ${alias}... `);
 
     // 2.1 Schedule
-    const planDate = '2027-03-05';
+    const planDate = '2026-10-05';
     await api(`/reports/${reportId}/sections/2.1/${rdId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -101,7 +105,7 @@ async function main() {
         plannedCurrent: planDate,
         realizedCurrent: planDate,
         description: 'Pemeliharaan preventif bulanan terlaksana dengan baik sesuai SOP.',
-        plannedNext: '2027-04-05',
+        plannedNext: '2026-11-05',
       }),
     });
 
@@ -168,6 +172,7 @@ async function main() {
       });
     }
 
+    await new Promise(r => setTimeout(r, 60));
     console.log('✓');
   }
 
@@ -177,7 +182,7 @@ async function main() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       reportDeviceId: devices[0].id,
-      entryDate: '2027-03-02',
+      entryDate: '2026-10-02',
       aliasText: devices[0].aliasRaw || 'Radio POC Lampung #1',
       locationText: devices[0].locationRaw || 'Offtake Station Lampung',
       anomaly: 'Indikator baterai sempat tidak mengisi daya saat dicolokkan ke dock charger.',
@@ -192,8 +197,8 @@ async function main() {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      url: 'https://sharepoint.pgncom.co.id/sites/regional1/lampung-jadwal-preventif-feb-mar-2027',
-      displayName: 'Jadwal Pemeliharaan Preventif Radio POC Lampung Periode Feb - Mar 2027',
+      url: 'https://sharepoint.pgncom.co.id/sites/regional1/lampung-jadwal-preventif-sep-okt-2026',
+      displayName: 'Jadwal Pemeliharaan Preventif Radio POC Lampung Periode 21 Sep - 20 Okt 2026',
     }),
   });
   console.log('Section 2.6 Schedule Link OK');

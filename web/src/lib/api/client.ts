@@ -38,6 +38,9 @@ function messageFrom(bodyText: string): string {
     const parsed = JSON.parse(bodyText);
     if (parsed && typeof parsed.message === "string" && parsed.message) return parsed.message;
   } catch {}
+  if (/^\s*<!DOCTYPE|^\s*<html/i.test(bodyText)) {
+    return "Layanan API tidak dapat dijangkau atau rute tidak ditemukan";
+  }
   return bodyText;
 }
 

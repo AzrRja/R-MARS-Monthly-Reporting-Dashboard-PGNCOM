@@ -78,13 +78,13 @@ export default function ConflictsPage(){
 
   const canResolve = role === "ADMIN" || role === "PIC";
 
-  if(loading) return <div className="space-y-6"><span className="sr-only">Loading conflicts…</span><PageHeader title="Conflicts" /><Card><CardContent className="p-4"><SkeletonRows rows={5} /></CardContent></Card></div>;
-  if(error) return <div className="space-y-6"><PageHeader title="Conflicts" /><ErrorAlert message={`Failed to load: ${error}`} /></div>;
-  if(rows.length===0) return <div className="space-y-6"><PageHeader title="Conflicts" /><Card><CardContent className="p-6 text-sm text-slate-500">No conflicts. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain TBD.</CardContent></Card></div>;
-  return <div className="rp-animate-in space-y-6"><PageHeader title="Conflicts" />
+  if(loading) return <div className="space-y-6"><span className="sr-only">Loading conflicts… Memuat konflik…</span><PageHeader title="Konflik Data" description="Resolusi ketidaksesuaian data master dan laporan historis (Conflicts)." /><Card><CardContent className="p-4"><SkeletonRows rows={5} /></CardContent></Card></div>;
+  if(error) return <div className="space-y-6"><PageHeader title="Konflik Data" description="Resolusi ketidaksesuaian data master dan laporan historis (Conflicts)." /><ErrorAlert message={`Gagal memuat konflik: ${error}`} /></div>;
+  if(rows.length===0) return <div className="space-y-6"><PageHeader title="Konflik Data" description="Resolusi ketidaksesuaian data master dan laporan historis (Conflicts)." /><Card><CardContent className="p-6 text-sm text-slate-500">Tidak ada konflik data master. No conflicts. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain TBD.</CardContent></Card></div>;
+  return <div className="rp-animate-in space-y-6"><PageHeader title="Konflik Data" description="Resolusi ketidaksesuaian data master dan laporan historis (Conflicts)." />
     <p className="text-xs text-slate-500">Explicit resolution only. B04, B05, B06, B13b, SKU/SKUD, 0000175 remain blocked — not auto-corrected. Historical report snapshots will not be modified.</p>
     {notice && <StatusNotice message={notice} />}
-    <Card><CardContent className="p-0"><div className="rp-scroll overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500"><th className="px-4 py-2">Code</th><th>Field</th><th>Type</th><th>Existing</th><th>Incoming</th><th>Status</th><th>Resolved</th><th>Actions</th></tr></thead><tbody>{rows.map((r)=>(
+    <Card><CardContent className="p-0"><div className="rp-scroll overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500"><th className="px-4 py-2">Kode</th><th>Field</th><th>Tipe</th><th>Data Eksisting</th><th>Data Masuk</th><th>Status</th><th>Penyelesaian</th><th>Aksi</th></tr></thead><tbody>{rows.map((r)=>(
       <tr key={r.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
         <td className="px-4 py-2 font-mono">{codeOf(r.fieldName)}</td>
         <td className="px-4 py-2">{r.fieldName}</td>

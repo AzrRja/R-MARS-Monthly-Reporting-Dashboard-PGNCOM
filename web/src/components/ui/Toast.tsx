@@ -39,11 +39,17 @@ export function ToastContainer() {
 
   useEffect(() => {
     const handler: ToastListener = (newItem) => {
-      setToasts((prev) => [...prev, newItem]);
-      // Auto-dismiss after 3.8s
+      setToasts((prev) => {
+        // Hapus notifikasi dengan pesan yang persis sama untuk mencegah spam menumpuk
+        const deduped = prev.filter((t) => t.message !== newItem.message);
+        // Batasi maksimal 3 notifikasi aktif sekaligus agar tidak pernah menumpuk ke atas layar
+        const sliced = deduped.length >= 3 ? deduped.slice(deduped.length - 2) : deduped;
+        return [...sliced, newItem];
+      });
+      // Auto-dismiss after 3.2s
       setTimeout(() => {
         removeToast(newItem.id);
-      }, 3800);
+      }, 3200);
     };
 
     listeners.add(handler);

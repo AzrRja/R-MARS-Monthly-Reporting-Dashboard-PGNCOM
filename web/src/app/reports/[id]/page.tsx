@@ -7,6 +7,7 @@ import { sectionApi, type SectionBundle } from "@/lib/api/section-data";
 import { attachmentsApi } from "@/lib/api/imports";
 import { Section21Editor, Section22Editor, Section23Editor, Section24Editor, Section25Editor, Section26Editor, Section27Editor } from "@/components/report/SectionEditors";
 import { PermitAttachmentPanel } from "@/components/report/PermitAttachment";
+import { SectionNoteCard } from "@/components/report/SectionNoteCard";
 import { PreFlightChecklist } from "@/components/report/PreFlightChecklist";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
@@ -17,7 +18,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DocumentPreviewModal } from "@/components/ui/DocumentPreview";
 import { EditReportModal } from "@/components/report/EditReportModal";
 import { toast } from "@/components/ui/Toast";
-import { Eye, PlusCircle, Pencil, Trash2 } from "lucide-react";
+import { Eye, PlusCircle, Pencil, Trash2, Clock } from "lucide-react";
 import type { ValidateReportResponse, ReportFile } from "@/lib/api/types";
 
 function getNextPeriodDates(startStr: string, endStr: string) {
@@ -45,10 +46,23 @@ function getNextPeriodDates(startStr: string, endStr: string) {
   };
 }
 
+const QUICK_JUMP_SECTIONS = [
+  { id: "section-1", num: "1.0", label: "Catatan S1" },
+  { id: "section-2-1", num: "2.1", label: "Jadwal" },
+  { id: "section-2-2", num: "2.2", label: "Durasi Panggilan" },
+  { id: "section-2-3", num: "2.3", label: "Device Mgmt" },
+  { id: "section-2-4", num: "2.4", label: "Inspeksi" },
+  { id: "section-2-5", num: "2.5", label: "Corrective" },
+  { id: "section-2-6", num: "2.6", label: "Link" },
+  { id: "section-2-7", num: "2.7", label: "Evidence" },
+  { id: "section-permit", num: "Permit", label: "Izin Masuk" },
+];
+
 export default function ReportDetailPage(){
   const params=useParams<{id:string}>();
   const router = useRouter();
   const id=params.id;
+  const [activeSec, setActiveSec] = useState<string>("section-2-1");
   const [role,setRole]=useState<string|undefined>(undefined);
   useEffect(()=>{
     authApi.me()
@@ -101,6 +115,24 @@ export default function ReportDetailPage(){
     }catch{}
   }
   useEffect(()=>{ load(); },[id]);
+
+  useEffect(() => {
+    const ids = QUICK_JUMP_SECTIONS.map(s => s.id);
+    const handleScroll = () => {
+      const scrollPos = window.scrollY + 180;
+      for (let i = ids.length - 1; i >= 0; i--) {
+        const el = document.getElementById(ids[i]);
+        if (el && el.offsetTop <= scrollPos) {
+          setActiveSec(ids[i]);
+          break;
+        }
+      }
+    };
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, []);
 
   async function doValidate(){
     setConfirmValidate(false);
@@ -283,7 +315,7 @@ export default function ReportDetailPage(){
     <PageHeader
       title={report.title ?? "Monthly Report Region 1"}
       description={`Area ${report.area} • ${periodLabel}`}
-      breadcrumbs={[{ label: "Reports", href: "/reports" }, { label: report.title ?? "Monthly Report Region 1" }]}
+      breadcrumbs={[{ label: "Laporan Bulanan", href: "/reports" }, { label: report.title ?? "Monthly Report Region 1" }]}
       actions={
         <div className="flex flex-wrap gap-2">
           {canEdit && (
@@ -298,9 +330,9 @@ export default function ReportDetailPage(){
               Edit
             </Button>
           )}
-          {canAct && <Button variant="outline" onClick={()=>setConfirmSnapshot(true)} disabled={snapshotting} aria-label="Create snapshot">{snapshotting?"Snapshotting…":"Snapshot"}</Button>}
-          {canValidate && <Button variant="outline" onClick={()=>setConfirmValidate(true)} disabled={validating} aria-label="Validate report">{validating?"Validating…":"Validate"}</Button>}
-          {canAct && <Button onClick={()=>setConfirmGenerate(true)} disabled={generating||!canGenerate} aria-label="Generate DOCX">{generating?"Generating report…":"Generate"}</Button>}
+          {canAct && <Button variant="outline" onClick={()=>setConfirmSnapshot(true)} disabled={snapshotting} aria-label="Create snapshot">{snapshotting?"Memproses…":"Snapshot Perangkat"}</Button>}
+          {canValidate && <Button variant="outline" onClick={()=>setConfirmValidate(true)} disabled={validating} aria-label="Validate report">{validating?"Memvalidasi…":"Validasi Laporan"}</Button>}
+          {canAct && <Button onClick={()=>setConfirmGenerate(true)} disabled={generating||!canGenerate} aria-label="Generate DOCX">{generating?"Membuat dokumen…":"Generate"}</Button>}
           {canAct && (
             <Button
               variant="outline"
@@ -399,7 +431,83 @@ export default function ReportDetailPage(){
 
     {sections && snapshotCount > 0 && (
       <div className="space-y-6">
-        <div id="section-2-1">
+        {/* Quick Nav Jump Bar */}
+        <div className="sticky top-14 z-20 flex items-center gap-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-xs backdrop-blur-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <span className="text-[11px] font-bold text-slate-500 px-2 shrink-0">Lompat Cepat:</span>
+          {QUICK_JUMP_SECTIONS.map((s) => {
+            const isActive = activeSec === s.id;
+            return (
+              <a
+                key={s.id}
+                href={`#${s.id}`}
+                onClick={() => setActiveSec(s.id)}
+                className={`px-2.5 py-1 text-xs rounded-lg border transition-all shrink-0 flex items-center ${
+                  isActive
+                    ? "bg-blue-600 text-white font-semibold border-blue-600 shadow-xs"
+                    : "bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border-slate-200/80 font-medium"
+                }`}
+              >
+                <span className={`font-mono text-[11px] mr-1 ${isActive ? "text-blue-100 font-bold" : "text-slate-400 font-semibold"}`}>
+                  {s.num}
+                </span>
+                <span>{s.label}</span>
+              </a>
+            );
+          })}
+        </div>
+
+        {/* Section 1 — Catatan Master & Grouping */}
+        <div id="section-1" className="scroll-mt-28">
+          <Card className="border-slate-200/90 shadow-2xs">
+            <details className="group" open={Boolean(sections.notes?.["1.1"] || sections.notes?.["1.2"])}>
+              <summary className="flex items-center justify-between p-4 cursor-pointer select-none hover:bg-slate-50/60 rounded-xl transition">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded">
+                    S1
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Section 1 — Catatan Master Perangkat & Grouping / Channel
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Catatan perubahan perangkat radio POC atau susunan grouping / channel (opsional, default kosong).
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {(sections.notes?.["1.1"] || sections.notes?.["1.2"]) && (
+                    <span className="text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded">
+                      Ada Catatan
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+                </div>
+              </summary>
+              <CardContent className="pt-0 pb-4 space-y-4 border-t border-slate-100">
+                <SectionNoteCard
+                  reportId={id}
+                  sectionKey="1.1"
+                  title="Catatan Section 1.1 — Perubahan Master Perangkat"
+                  description="Opsional — default kosong. Jika diisi, laporan resmi Word/PDF akan menandai opsi 'Ya' pada catatan perubahan alias/SN/IMEI dan mencetak penjelasan ini."
+                  initialNote={sections.notes?.["1.1"]}
+                  canEdit={!!canAct}
+                  onSaved={reloadSections}
+                />
+                <SectionNoteCard
+                  reportId={id}
+                  sectionKey="1.2"
+                  title="Catatan Section 1.2 — Perubahan Grouping / Channel"
+                  description="Opsional — default kosong. Jika diisi, laporan resmi Word/PDF akan menandai opsi 'Ya' pada catatan perubahan grouping/channel dan mencetak penjelasan ini."
+                  initialNote={sections.notes?.["1.2"]}
+                  canEdit={!!canAct}
+                  onSaved={reloadSections}
+                />
+              </CardContent>
+            </details>
+          </Card>
+        </div>
+
+        <div id="section-2-1" className="scroll-mt-28">
           <Section21Editor
             reportId={id}
             rows={(assembly?.sections?.["2.1_preventive_schedules"]?.rows ?? report.reportDevices ?? []).map((r: any) => ({
@@ -409,9 +517,10 @@ export default function ReportDetailPage(){
             }))}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.1"]}
           />
         </div>
-        <div id="section-2-2">
+        <div id="section-2-2" className="scroll-mt-28">
           <Section22Editor
             reportId={id}
             rows={(assembly?.sections?.["2.2_call_activities"]?.rows ?? report.reportDevices ?? []).map((r: any) => ({
@@ -422,9 +531,10 @@ export default function ReportDetailPage(){
             total={(assembly?.sections?.["2.2_call_activities"]?.totals?.totalRaw ?? null)}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.2"]}
           />
         </div>
-        <div id="section-2-3">
+        <div id="section-2-3" className="scroll-mt-28">
           <Section23Editor
             reportId={id}
             rows={(assembly?.sections?.["2.3_device_managements"]?.rows ?? report.reportDevices ?? []).map((r: any) => {
@@ -440,9 +550,10 @@ export default function ReportDetailPage(){
             })}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.3"]}
           />
         </div>
-        <div id="section-2-4">
+        <div id="section-2-4" className="scroll-mt-28">
           <Section24Editor
             reportId={id}
             rows={(assembly?.sections?.["2.4_preventive_inspections"]?.rows ?? report.reportDevices ?? []).map((r: any) => {
@@ -456,38 +567,42 @@ export default function ReportDetailPage(){
             })}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.4"]}
           />
         </div>
-        <div id="section-2-5">
+        <div id="section-2-5" className="scroll-mt-28">
           <Section25Editor
             reportId={id}
             rows={sections.corrective ?? []}
             devices={assembly?.devicesSnapshot ?? report?.reportDevices ?? []}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.5"]}
           />
         </div>
-        <div id="section-2-6">
+        <div id="section-2-6" className="scroll-mt-28">
           <Section26Editor
             reportId={id}
             link={sections.scheduleLink}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.6"]}
           />
         </div>
-        <div id="section-2-7">
+        <div id="section-2-7" className="scroll-mt-28">
           <Section27Editor
             reportId={id}
             devices={assembly?.devicesSnapshot?.length ? assembly.devicesSnapshot : (report?.reportDevices ?? [])}
             evidences={sections.evidences ?? []}
             canEdit={!!canAct}
             onSaved={reloadSections}
+            note={sections.notes?.["2.7"]}
           />
         </div>
       </div>
     )}
 
-    <div id="section-permit">
+    <div id="section-permit" className="scroll-mt-28">
       <PermitAttachmentPanel
         reportId={id}
         canManage={role === undefined || role === "ADMIN"}
@@ -505,16 +620,16 @@ export default function ReportDetailPage(){
       </Card>
     </div>
 
-    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="text-sm font-semibold text-slate-900">Generated File</h2></CardHeader>
+    <Card><CardHeader className="flex flex-row items-center justify-between"><h2 className="text-sm font-semibold text-slate-900">File Dokumen Diterbitkan (Generated Files)</h2></CardHeader>
       <CardContent>
-        {files.length===0? <p className="text-sm text-slate-500">No generated files yet. Click Generate.</p> :
+        {files.length===0? <p className="text-sm text-slate-500">Belum ada file dokumen yang diterbitkan. Klik tombol Generate di atas untuk membuat dokumen resmi.</p> :
         <div className="space-y-2">{files.map(f=>(
           <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 text-sm">
-            <div className="min-w-0"><div className="font-medium">{f.fileName}</div><div className="text-xs text-slate-500">v{report.reportVersion} • {f.fileSize? `${(f.fileSize/1024).toFixed(0)} KB` : ""} • {new Date(f.createdAt).toLocaleDateString()} • hash {f.templateVersion.slice(0,8)}</div></div>
+            <div className="min-w-0"><div className="font-medium">{f.fileName}</div><div className="text-xs text-slate-500">v{report.reportVersion} • {f.fileSize? `${(f.fileSize/1024).toFixed(0)} KB` : ""} • {new Date(f.createdAt).toLocaleDateString("id-ID")} • hash {f.templateVersion.slice(0,8)}</div></div>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={()=>setPreviewFile(f)} aria-label={`Preview ${f.fileName}`}><Eye size={14} aria-hidden="true" />Preview</Button>
-              <Button size="sm" onClick={()=>download(f.id, f.fileName)} aria-label={`Download ${f.fileName}`}>Download Word</Button>
-              <Button size="sm" variant="outline" onClick={()=>downloadPdf(f.id, f.fileName)} aria-label={`Download PDF ${f.fileName}`}>Download PDF</Button>
+              <Button size="sm" variant="outline" onClick={()=>setPreviewFile(f)} aria-label={`Preview ${f.fileName}`}><Eye size={14} aria-hidden="true" />Pratinjau</Button>
+              <Button size="sm" onClick={()=>download(f.id, f.fileName)} aria-label={`Download ${f.fileName}`}>Unduh Word</Button>
+              <Button size="sm" variant="outline" onClick={()=>downloadPdf(f.id, f.fileName)} aria-label={`Download PDF ${f.fileName}`}>Unduh PDF</Button>
             </div>
           </div>
         ))}</div>}

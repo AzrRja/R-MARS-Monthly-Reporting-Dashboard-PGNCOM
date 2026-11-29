@@ -28,25 +28,25 @@ const navGroups = [
     ],
   },
   {
-    label: "Reporting",
+    label: "Pelaporan",
     items: [
-      { href: "/reports", label: "Reports", icon: FileText },
-      { href: "/files", label: "Generated Files", icon: Files },
+      { href: "/reports", label: "Laporan Bulanan", icon: FileText },
+      { href: "/files", label: "File Dokumen", icon: Files },
     ],
   },
   {
     label: "Master Data",
     items: [
-      { href: "/devices", label: "Devices", icon: Smartphone },
-      { href: "/imports", label: "Imports", icon: Upload },
-      { href: "/conflicts", label: "Conflicts", icon: AlertTriangle },
+      { href: "/devices", label: "Data Perangkat", icon: Smartphone },
+      { href: "/imports", label: "Import Data", icon: Upload },
+      { href: "/conflicts", label: "Konflik Data", icon: AlertTriangle },
     ],
   },
   {
-    label: "System",
+    label: "Sistem",
     items: [
-      { href: "/audit", label: "Audit Trail", icon: ScrollText },
-      { href: "/settings", label: "Settings", icon: Settings },
+      { href: "/audit", label: "Log Audit", icon: ScrollText },
+      { href: "/settings", label: "Pengaturan", icon: Settings },
     ],
   },
 ];
@@ -108,7 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex items-center gap-3">
           <button
             ref={menuButtonRef}
-            aria-label={open ? "Close menu" : "Open menu"}
+            aria-label={open ? "Tutup menu" : "Buka navigasi menu"}
             aria-expanded={open}
             aria-controls="app-sidebar"
             onClick={() => setOpen((v) => !v)}
@@ -138,11 +138,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <button
           onClick={handleLogout}
-          title="Sign out"
+          title="Keluar"
           className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
         >
           <LogOut size={15} aria-hidden="true" />
-          <span className="hidden sm:inline">Sign out</span>
+          <span className="hidden sm:inline">Keluar</span>
         </button>
       </header>
 
@@ -225,13 +225,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="shrink-0 border-t border-slate-100 p-3">
             <div className="rounded-xl bg-gradient-to-br from-slate-50 to-blue-50/40 px-3 py-2.5">
               <div className="text-xs font-semibold text-slate-700">R-MARS v2.0</div>
-              <div className="mt-0.5 text-[11px] text-slate-400">Regional Maintenance System</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">Sistem Pelaporan & Pemeliharaan Regional</div>
             </div>
           </div>
         </aside>
 
         {/* ── Main content ── */}
-        <main className="rp-animate-in min-w-0 flex-1 p-4 lg:p-6">{children}</main>
+        <main className="rp-animate-in min-w-0 flex-1 px-3 py-4 sm:px-4 lg:p-6 overflow-x-hidden">{children}</main>
       </div>
     </div>
   );

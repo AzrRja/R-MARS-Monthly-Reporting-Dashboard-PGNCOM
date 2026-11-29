@@ -125,4 +125,5 @@ export type ReportDataContract = {
   };
   externalReferences: ExternalReferences;
   validation: { passed: boolean; checks: { id: string; status: string; message: string }[] };
+  sectionNotes?: Record<string, string>;
 };

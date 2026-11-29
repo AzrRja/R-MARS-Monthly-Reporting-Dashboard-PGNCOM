@@ -403,8 +403,45 @@ export class ReportDataService {
     return { deleted: true, id: evidenceId };
   }
 
+  async getSectionNotes(reportId: string): Promise<Record<string, string>> {
+    const key = `section-notes/${reportId}.json`;
+    if (await this.storage.exists(key)) {
+      try {
+        const buf = await this.storage.read(key);
+        const parsed = JSON.parse(buf.toString('utf-8'));
+        if (parsed && typeof parsed === 'object') {
+          return parsed;
+        }
+      } catch {
+        // Fallback default empty
+      }
+    }
+    return {};
+  }
+
+  async saveSectionNote(reportId: string, sectionKey: string, note: string | null, actor?: AuthActor, meta?: Meta) {
+    const existing = await this.getSectionNotes(reportId);
+    const trimmed = note ? note.trim() : '';
+    existing[sectionKey] = trimmed;
+    const key = `section-notes/${reportId}.json`;
+    await this.storage.save(key, Buffer.from(JSON.stringify(existing, null, 2), 'utf-8'));
+    await this.record(`note_${sectionKey}`, reportId, actor, meta, { sectionKey, noteLength: trimmed.length });
+    return existing;
+  }
+
+  async saveAllSectionNotes(reportId: string, notes: Record<string, string>, actor?: AuthActor, meta?: Meta) {
+    const existing = await this.getSectionNotes(reportId);
+    for (const [k, v] of Object.entries(notes)) {
+      existing[k] = v ? String(v).trim() : '';
+    }
+    const key = `section-notes/${reportId}.json`;
+    await this.storage.save(key, Buffer.from(JSON.stringify(existing, null, 2), 'utf-8'));
+    await this.record('notes_all', reportId, actor, meta, { count: Object.keys(notes).length });
+    return existing;
+  }
+
   async sectionData(reportId: string) {
-    const [schedules, durations, managements, inspections, corrective, link, evidences] = await Promise.all([
+    const [schedules, durations, managements, inspections, corrective, link, evidences, notes] = await Promise.all([
       this.prisma.preventiveScheduleEntry.findMany({ where: { reportId } }),
       this.prisma.callDurationEntry.findMany({ where: { reportId } }),
       this.prisma.deviceManagementEntry.findMany({ where: { reportId } }),
@@ -415,6 +452,7 @@ export class ReportDataService {
         where: { reportId }, orderBy: { createdAt: 'asc' },
         select: { id: true, reportDeviceId: true, evidenceType: true, slotIndex: true, fileName: true },
       }),
+      this.getSectionNotes(reportId),
     ]);
     const withDisplay = (r: any) => ({
       ...r,
@@ -430,6 +468,7 @@ export class ReportDataService {
       corrective: corrective.map((c: any) => ({ ...c, entryDateDisplay: toDisplay(c.entryDate) })),
       scheduleLink: link,
       evidences: evidences.map((e: any) => ({ ...e, url: `/reports/${reportId}/evidence/${e.id}/file` })),
+      notes: notes ?? {},
     };
   }
 

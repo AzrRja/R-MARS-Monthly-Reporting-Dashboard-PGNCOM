@@ -224,6 +224,21 @@ export function reflowHeaderCell(cellOrSdt: Element, label: string): void {
     if (sdt.parentNode) sdt.parentNode.removeChild(sdt);
   }
 
+  const textDir = tc.getElementsByTagName('w:textDirection')[0] as Element | undefined;
+  const isBtLr = textDir?.getAttribute('w:val') === 'btLr';
+
+  if (isBtLr) {
+    // Rotated btLr headers run bottom-to-top in narrow (~20pt) columns.
+    // Line breaks (<w:br/>) create side-by-side vertical columns that overflow
+    // the cell width and clip text (e.g. cutting off "Check" in "Modulation Check").
+    // Remove paragraph indents and keep text on a single line, shrinking font to 8pt.
+    const pPr = keep.getElementsByTagName('w:pPr')[0];
+    if (pPr) {
+      const ind = pPr.getElementsByTagName('w:ind')[0];
+      if (ind) pPr.removeChild(ind);
+    }
+  }
+
   const basePt = protoRPr
     ? ((): number => {
         const sz = protoRPr.getElementsByTagName('w:sz')[0] as Element | undefined;
@@ -234,10 +249,10 @@ export function reflowHeaderCell(cellOrSdt: Element, label: string): void {
     : cellFontPt(tc);
 
   const availPt = tbl ? cellAvailTwips(tbl, tc) * 0.05 : 60;
-  const offsets = headerBreakOffsets(label);
+  const offsets = isBtLr ? [] : headerBreakOffsets(label);
   // Word tolerates a hair of overflow inside cell padding ("No." is ~1.2 pt
   // wider than the narrowest grid column yet has always rendered on one
-  // line). Do not shrink a header that only exceeds by that much.
+  // line). Multi-word phrases like "Level (%)" also stay together under limitPt.
   const limitPt = availPt + 1.5;
 
   // Choose the largest size (>= 8 pt, in 0.5 pt steps) at which a greedy
@@ -250,7 +265,11 @@ export function reflowHeaderCell(cellOrSdt: Element, label: string): void {
     let ok = true;
     while (start < label.length) {
       const rest = label.slice(start);
-      if (textWidthPt(rest.trimEnd(), pt) <= limitPt) {
+      // Single-word line must fit strictly within availPt so LibreOffice never breaks
+      // trailing letters onto a new line ("Syste|m", "Compirin|g", "Statu|s", "No|.").
+      const restIsSingleWord = !rest.trim().includes(' ');
+      const restMax = restIsSingleWord ? availPt : limitPt;
+      if (textWidthPt(rest.trimEnd(), pt) <= restMax) {
         greedy.push(rest);
         break;
       }
@@ -263,7 +282,9 @@ export function reflowHeaderCell(cellOrSdt: Element, label: string): void {
       }
       if (best > 0) end = best;
       const slice = label.slice(start, end);
-      if (textWidthPt(slice.trimEnd(), pt) > limitPt) {
+      const sliceIsSingleWord = !slice.trim().includes(' ');
+      const sliceMax = sliceIsSingleWord ? availPt : limitPt;
+      if (textWidthPt(slice.trimEnd(), pt) > sliceMax) {
         ok = false;
         break;
       }
@@ -301,12 +322,54 @@ export function reflowHeaderCell(cellOrSdt: Element, label: string): void {
       rPr.appendChild(szCs);
     }
     szCs.setAttribute('w:val', sizeVal);
+    // Ensure all table headers are bold (Aptos Bold), including Section 2.7 Alias & Evidence Battery
+    let bEl = rPr.getElementsByTagName('w:b')[0] as Element | undefined;
+    if (!bEl) {
+      bEl = doc.createElement('w:b');
+      rPr.appendChild(bEl);
+    }
+    let bCsEl = rPr.getElementsByTagName('w:bCs')[0] as Element | undefined;
+    if (!bCsEl) {
+      bCsEl = doc.createElement('w:bCs');
+      rPr.appendChild(bCsEl);
+    }
     const t = doc.createElement('w:t');
     t.setAttribute('xml:space', 'preserve');
     t.textContent = line;
     r.appendChild(t);
     keep.appendChild(r);
   });
+
+  // Ensure every header cell is vertically centered in its row.
+  let tcPr = tc.getElementsByTagName('w:tcPr')[0] as Element | undefined;
+  if (!tcPr) {
+    tcPr = doc.createElement('w:tcPr');
+    tc.insertBefore(tcPr, tc.firstChild);
+  }
+  let vAlign = tcPr.getElementsByTagName('w:vAlign')[0] as Element | undefined;
+  if (!vAlign) {
+    vAlign = doc.createElement('w:vAlign');
+    tcPr.appendChild(vAlign);
+  }
+  vAlign.setAttribute('w:val', 'center');
+
+  // For narrow column 'No.' headers, reduce cell margins so the label stays neatly on 1 line
+  if (label === 'No.' || label === 'No') {
+    let tcMar = tcPr.getElementsByTagName('w:tcMar')[0] as Element | undefined;
+    if (!tcMar) {
+      tcMar = doc.createElement('w:tcMar');
+      tcPr.appendChild(tcMar);
+    }
+    for (const side of ['w:left', 'w:right']) {
+      let m = tcMar.getElementsByTagName(side)[0] as Element | undefined;
+      if (!m) {
+        m = doc.createElement(side);
+        tcMar.appendChild(m);
+      }
+      m.setAttribute('w:w', '36');
+      m.setAttribute('w:type', 'dxa');
+    }
+  }
 
   // Keep the cell's own paragraph mark in sync so an empty run set cannot
   // fall back to a larger inherited size.
@@ -386,8 +449,39 @@ export function setHeaderCellLabel(cellOrSdt: Element, label: string): void {
 export function normalizeTableHeader(tbl: Element): void {
   const rows = Array.from(tbl.childNodes).filter((n) => (n as Element).nodeName === 'w:tr') as Element[];
   const gridCols = gridWidths(tbl).length;
+  if (gridCols === 16 && rows[1]) {
+    // T5 Section 2.4 rotated header row: ensure height is at least 1750 twips so rotated
+    // single-line labels (Operating System, Application, Modulation Check) have enough
+    // vertical room at 8pt Aptos without mid-word or mid-phrase wrapping.
+    const r1 = rows[1];
+    let trPr = r1.getElementsByTagName('w:trPr')[0] as Element | undefined;
+    if (!trPr) {
+      trPr = tbl.ownerDocument!.createElement('w:trPr');
+      r1.insertBefore(trPr, r1.firstChild);
+    }
+    let trH = trPr.getElementsByTagName('w:trHeight')[0] as Element | undefined;
+    if (!trH) {
+      trH = tbl.ownerDocument!.createElement('w:trHeight');
+      trPr.appendChild(trH);
+    }
+    const curH = parseInt(trH.getAttribute('w:val') || '0', 10);
+    if (curH < 1750) {
+      trH.setAttribute('w:val', '1750');
+    }
+  }
   const headerRows = rows.slice(0, gridCols === 16 ? 2 : 1);
   for (const tr of headerRows) {
+    let trPr = tr.getElementsByTagName('w:trPr')[0] as Element | undefined;
+    if (!trPr) {
+      trPr = tbl.ownerDocument!.createElement('w:trPr');
+      tr.insertBefore(trPr, tr.firstChild);
+    }
+    if (!trPr.getElementsByTagName('w:tblHeader')[0]) {
+      trPr.appendChild(tbl.ownerDocument!.createElement('w:tblHeader'));
+    }
+    if (!trPr.getElementsByTagName('w:cantSplit')[0]) {
+      trPr.appendChild(tbl.ownerDocument!.createElement('w:cantSplit'));
+    }
     for (const cell of getLogicalCells(tr)) {
       const label = headerCellLabel(cell);
       if (!label) continue;

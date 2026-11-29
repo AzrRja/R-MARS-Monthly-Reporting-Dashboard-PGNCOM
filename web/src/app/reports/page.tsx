@@ -35,7 +35,7 @@ export default function ReportsPage() {
     setDeletingId(deletingReport.id);
     try {
       await reportsApi.remove(deletingReport.id);
-      setReports(prev => prev.filter(r => r.id !== deletingReport.id));
+      setReports((prev) => prev.filter((r) => r.id !== deletingReport.id));
       toast.success("Laporan berhasil dihapus!");
       setDeletingReport(null);
     } catch (e: any) {
@@ -54,8 +54,8 @@ export default function ReportsPage() {
         }
       });
     fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3100"}/areas`, { credentials: "include" })
-      .then(r => r.json())
-      .then(data => setAreas(Array.isArray(data) ? data : []))
+      .then((r) => r.json())
+      .then((data) => setAreas(Array.isArray(data) ? data : []))
       .catch(() => {});
   }, [router]);
 
@@ -89,13 +89,18 @@ export default function ReportsPage() {
   if (loading)
     return (
       <div className="space-y-6">
-        <span className="sr-only">Loading reports…</span>
-        <PageHeader title="Monthly Reports" />
+        <span className="sr-only">Loading reports… Memuat laporan…</span>
+        <PageHeader title="Laporan Bulanan" description="Daftar laporan pemeliharaan bulanan resmi (Monthly Reports)" />
         <Card><CardContent className="p-4"><SkeletonRows rows={6} /></CardContent></Card>
       </div>
     );
 
-  if (error) return <div className="space-y-6"><PageHeader title="Monthly Reports" /><ErrorAlert message={`Failed to load: ${error}`} /></div>;
+  if (error) return (
+    <div className="space-y-6">
+      <PageHeader title="Laporan Bulanan" description="Daftar laporan pemeliharaan bulanan resmi (Monthly Reports)" />
+      <ErrorAlert message={`Gagal memuat laporan: ${error}`} />
+    </div>
+  );
 
   const canCreate = role === undefined || roleCan(role, "create");
   const canEdit = role === undefined || roleCan(role, "edit");
@@ -103,18 +108,22 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Monthly Reports" actions={canCreate && (
-        <Link href="/reports/new"><Button>+ Create Report</Button></Link>
-      )} />
+      <PageHeader
+        title="Laporan Bulanan"
+        description="Daftar laporan pemeliharaan bulanan resmi (Monthly Reports)"
+        actions={canCreate && (
+          <Link href="/reports/new"><Button>+ Buat Laporan</Button></Link>
+        )}
+      />
 
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="relative w-full sm:w-64">
           <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
-            aria-label="Search reports"
+            aria-label="Cari laporan"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search reports…"
+            placeholder="Cari area, wilayah, periode…"
             className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-sm transition-colors focus:border-blue-500 focus:outline-none"
           />
         </div>
@@ -124,7 +133,7 @@ export default function ReportsPage() {
           className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm transition-colors focus:border-blue-500 focus:outline-none"
           aria-label="Filter area"
         >
-          <option value="">All Areas</option>
+          <option value="">Semua Area</option>
           {areas.map(a => <option key={a.code} value={a.code}>{a.name || a.code}</option>)}
         </select>
         <select
@@ -133,7 +142,7 @@ export default function ReportsPage() {
           className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm transition-colors focus:border-blue-500 focus:outline-none"
           aria-label="Filter status"
         >
-          <option value="">All Status</option>
+          <option value="">Semua Status</option>
           <option>DRAFT</option>
           <option>REVIEW</option>
           <option>GENERATED</option>
@@ -142,7 +151,12 @@ export default function ReportsPage() {
       </div>
 
       {filtered.length === 0 ? (
-        <Card><CardContent className="p-6 text-sm text-slate-500">No reports match filter.</CardContent></Card>
+        <Card>
+          <CardContent className="p-6 text-sm text-slate-500">
+            Tidak ada laporan yang sesuai dengan filter pencarian.
+            <span className="sr-only">No reports match filter.</span>
+          </CardContent>
+        </Card>
       ) : (
         <Card>
           <CardContent className="p-0">
@@ -150,20 +164,27 @@ export default function ReportsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                    <th className="px-4 py-2">Period</th><th>Region</th><th>Area</th><th>Status</th><th>Version</th><th>Generated</th><th>Actions</th>
+                    <th className="px-4 py-2">Periode</th>
+                    <th>Wilayah</th>
+                    <th>Area</th>
+                    <th>Status</th>
+                    <th>Versi</th>
+                    <th>Diterbitkan</th>
+                    <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.map((r) => (
                     <tr key={r.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
                       <td className="px-4 py-2 tabular-nums">{r.periodStart.slice(0, 10)} → {r.periodEnd.slice(0, 10)}</td>
-                      <td>{r.region}</td><td>{r.area}</td>
+                      <td>{r.region}</td>
+                      <td>{r.area}</td>
                       <td><Badge status={r.status} /></td>
                       <td className="tabular-nums">v{r.reportVersion}</td>
-                      <td className="tabular-nums">{r.generatedAt ? new Date(r.generatedAt).toLocaleDateString() : "-"}</td>
+                      <td className="tabular-nums">{r.generatedAt ? new Date(r.generatedAt).toLocaleDateString("id-ID") : "-"}</td>
                       <td className="px-4 py-2">
                         <div className="flex items-center gap-3">
-                          <Link href={`/reports/${r.id}`} className="font-medium text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)]">View</Link>
+                          <Link href={`/reports/${r.id}`} className="font-medium text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)]">Lihat Detail</Link>
                           {r.status !== "ARCHIVED" && <Link href={`/reports/${r.id}`} className="text-slate-600 hover:text-slate-800">Generate</Link>}
                           {canEdit && (
                             <button

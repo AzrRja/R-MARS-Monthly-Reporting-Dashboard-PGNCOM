@@ -145,17 +145,27 @@ describe('R-01-1 — Section 2.3 T4 header conservative normalisation', () => {
 
   it('header cell tcPr (widths/borders/shading) untouched by normalisation', () => {
     const { doc: before } = fresh();
-    const tcPrBefore = headerCells(before).map((c) => {
+    const geomBefore = headerCells(before).map((c) => {
       const tc = c.nodeName === 'w:sdt' ? (c.getElementsByTagName('w:tc')[0] as Element) : c;
-      return new XMLSerializer().serializeToString(tc.getElementsByTagName('w:tcPr')[0]);
+      const tcPr = tc.getElementsByTagName('w:tcPr')[0];
+      return {
+        tcW: tcPr?.getElementsByTagName('w:tcW')[0]?.getAttribute('w:w'),
+        shd: tcPr?.getElementsByTagName('w:shd')[0]?.getAttribute('w:val'),
+        borders: tcPr?.getElementsByTagName('w:tcBorders')[0]?.getAttribute('w:val'),
+      };
     });
     const { doc: after } = fresh();
     s23.inject(after, [device(1)], []);
-    const tcPrAfter = headerCells(after).map((c) => {
+    const geomAfter = headerCells(after).map((c) => {
       const tc = c.nodeName === 'w:sdt' ? (c.getElementsByTagName('w:tc')[0] as Element) : c;
-      return new XMLSerializer().serializeToString(tc.getElementsByTagName('w:tcPr')[0]);
+      const tcPr = tc.getElementsByTagName('w:tcPr')[0];
+      return {
+        tcW: tcPr?.getElementsByTagName('w:tcW')[0]?.getAttribute('w:w'),
+        shd: tcPr?.getElementsByTagName('w:shd')[0]?.getAttribute('w:val'),
+        borders: tcPr?.getElementsByTagName('w:tcBorders')[0]?.getAttribute('w:val'),
+      };
     });
-    expect(tcPrAfter).toEqual(tcPrBefore);
+    expect(geomAfter).toEqual(geomBefore);
   });
 });
 

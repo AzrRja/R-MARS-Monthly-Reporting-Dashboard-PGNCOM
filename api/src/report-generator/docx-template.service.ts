@@ -59,6 +59,7 @@ import {
   updateCoverParagraphs,
   updateSectionAreaHeadings,
   updatePeriodeParagraph,
+  updateSectionNotes,
   verifyRenderedDevices,
 } from './docx/docx-document';
 
@@ -204,6 +205,10 @@ export class DocxTemplateService {
 
   updatePeriodeParagraph(doc: Document, periodLabel: string) {
     return updatePeriodeParagraph(doc, periodLabel);
+  }
+
+  updateSectionNotes(doc: Document, sectionNotes: Record<string, string>, totalSeconds?: number | null) {
+    return updateSectionNotes(doc, sectionNotes, totalSeconds);
   }
 
   cleanPlaceholdersAndTrailingSpacers(doc: Document) {

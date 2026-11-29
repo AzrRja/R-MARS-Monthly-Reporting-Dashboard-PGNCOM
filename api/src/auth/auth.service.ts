@@ -30,9 +30,9 @@ export class AuthService {
 
   async validateUser(username: string, password: string) {
     const user = await this.prisma.user.findUnique({ where: { username } });
-    if (!user) throw new UnauthorizedException('Invalid credentials');
+    if (!user) throw new UnauthorizedException('Username salah');
     const ok = await this.verifyPassword(password, user.passwordHash);
-    if (!ok) throw new UnauthorizedException('Invalid credentials');
+    if (!ok) throw new UnauthorizedException('Password salah');
     return user;
   }
 
@@ -54,5 +54,14 @@ export class AuthService {
   async listUsers() {
     const users = await this.prisma.user.findMany({ orderBy: { createdAt: 'asc' } });
     return users.map(u => { const { passwordHash: _, ...s } = u as any; return s; });
+  }
+
+  async resetPassword(userId: string, newPass: string) {
+    if (!newPass || newPass.length < 6) throw new BadRequestException('Password minimal 6 karakter');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new BadRequestException('Pengguna tidak ditemukan');
+    const passwordHash = await this.hashPassword(newPass);
+    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+    return { ok: true, message: 'Password berhasil diperbarui' };
   }
 }

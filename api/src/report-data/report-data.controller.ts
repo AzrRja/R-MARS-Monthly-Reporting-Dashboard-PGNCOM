@@ -9,7 +9,7 @@ import { AreaGuard } from '../devices/area.guard';
 import { actorFromRequest, requestMeta } from '../audit/audit-actions';
 import { THROTTLE_TTL } from '../common/throttle.config';
 import { ReportDataService } from './report-data.service';
-import { ScheduleEntryDto, CallDurationDto, DeviceManagementDto, InspectionDto, CorrectiveDto, ScheduleLinkDto, BatchDeviceManagementDto, BatchInspectionDto } from './dto/section-data.dto';
+import { ScheduleEntryDto, CallDurationDto, DeviceManagementDto, InspectionDto, CorrectiveDto, ScheduleLinkDto, BatchDeviceManagementDto, BatchInspectionDto, SectionNoteDto } from './dto/section-data.dto';
 import { EVIDENCE_MAX_BYTES } from './evidence.util';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -51,6 +51,32 @@ export class ReportDataController {
   async all(@Param('reportId') reportId: string, @Req() req: any) {
     await this.assertReportAreaAccess(reportId, req.user);
     return this.data.sectionData(reportId);
+  }
+
+  @Get('notes')
+  @Roles('ADMIN', 'PIC', 'VIEWER')
+  async getNotes(@Param('reportId') reportId: string, @Req() req: any) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    return this.data.getSectionNotes(reportId);
+  }
+
+  @Patch('notes')
+  @Roles('ADMIN', 'PIC')
+  @Throttle({ default: { limit: 60, ttl: THROTTLE_TTL } })
+  async updateNotes(
+    @Param('reportId') reportId: string,
+    @Body() dto: SectionNoteDto,
+    @Req() req: any,
+  ) {
+    await this.assertReportAreaAccess(reportId, req.user);
+    const { actor, meta } = ctx(req);
+    if (dto.notes) {
+      return this.data.saveAllSectionNotes(reportId, dto.notes, actor, meta);
+    }
+    if (!dto.sectionKey) {
+      throw new BadRequestException({ code: 'INVALID_SECTION_KEY', message: 'sectionKey or notes is required' });
+    }
+    return this.data.saveSectionNote(reportId, dto.sectionKey, dto.note ?? '', actor, meta);
   }
 
   @Post('pull-previous')

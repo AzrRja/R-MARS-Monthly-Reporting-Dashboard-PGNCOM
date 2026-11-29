@@ -72,7 +72,7 @@ export class Section25Service {
         else this.tpl.setCellTextMultiline(cells[5], '');
       }
       if (cells[6]) {
-        if (r.status) this.tpl.setCellText(cells[6], r.status);
+        if (r.status) this.tpl.setCellText(cells[6], r.status, { center: true });
         else if (cells[6].nodeName === 'w:sdt') this.tpl.clearCell(cells[6]);
         else this.tpl.setCellText(cells[6], '');
       }

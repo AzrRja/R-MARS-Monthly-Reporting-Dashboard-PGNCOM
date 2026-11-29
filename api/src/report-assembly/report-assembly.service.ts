@@ -4,6 +4,7 @@ import { ReportDataContract } from './dto/report-data.dto';
 import { parseHmsSeconds, secondsToHms } from '../common/time.util';
 import { isoToDisplayOrRaw as fmtDate } from '../common/date.util';
 import { expectedDeviceCount, isKnownArea } from './report-assembly.config';
+import { LocalFileStorage } from '../storage/file-storage';
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -258,6 +259,18 @@ export class ReportAssemblyService {
 
     const passed = checks.every(c => c.status === 'PASS');
 
+    const storage = new LocalFileStorage();
+    let sectionNotes: Record<string, string> = {};
+    const notesKey = `section-notes/${reportId}.json`;
+    if (await storage.exists(notesKey)) {
+      try {
+        const buf = await storage.read(notesKey);
+        sectionNotes = JSON.parse(buf.toString('utf-8')) || {};
+      } catch {
+        // default empty
+      }
+    }
+
     return {
       metadata,
       devicesSnapshot: devicesSnapshot,
@@ -272,6 +285,7 @@ export class ReportAssemblyService {
       },
       externalReferences: { sharepoint: s2_6.sharepoint, permit: s2_7.permit },
       validation: { passed, checks },
+      sectionNotes,
     } as ReportDataContract;
   }
 

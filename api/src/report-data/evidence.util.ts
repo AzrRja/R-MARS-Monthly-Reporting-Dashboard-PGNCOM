@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp, { Metadata } from 'sharp';
 
 export const EVIDENCE_MIME_ALLOW = ['image/png', 'image/jpeg'] as const;
 export const EVIDENCE_MAX_BYTES = 10 * 1024 * 1024; // 10MB input limit (will be compressed by sharp)
@@ -47,7 +47,7 @@ export interface OptimizedImageResult {
  * Reduces 5MB-10MB mobile uploads down to ~80KB-200KB without visible quality loss in reports.
  */
 export async function optimizeEvidenceImage(buf: Buffer): Promise<OptimizedImageResult> {
-  let meta: sharp.Metadata | undefined;
+  let meta: Metadata | undefined;
   try {
     const instance = sharp(buf, { failOn: 'none' }).rotate();
     meta = await instance.metadata();

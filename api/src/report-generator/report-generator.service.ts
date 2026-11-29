@@ -99,6 +99,10 @@ export class ReportGeneratorService {
     this.tpl.normalizeAllTableHeaders(docBefore);
     this.tpl.applyTableTypography(docBefore);
 
+    const sectionNotes = (assembly as any).sectionNotes || {};
+    const totalSeconds = secs['2.2_call_activities']?.totals?.totalSeconds ?? null;
+    this.tpl.updateSectionNotes(docBefore, sectionNotes, totalSeconds);
+
     this.tpl.cleanPlaceholdersAndTrailingSpacers(docBefore);
 
     // R-01-7 Task D: permit is upload-only. The master template ships a

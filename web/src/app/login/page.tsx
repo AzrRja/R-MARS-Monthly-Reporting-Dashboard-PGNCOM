@@ -147,11 +147,17 @@ export default function LoginPage() {
                 </div>
               )}
 
-              {err && !rateLimited && (
-                <div role="alert" className="rounded-lg border border-[var(--color-danger-200)] bg-[var(--color-danger-50)] px-3 py-2 text-sm text-[var(--color-danger-700)]">
-                  {err}
-                </div>
-              )}
+              {err && !rateLimited && (() => {
+                const match = err.match(/^(\d+\s+[^:]+):\s*(.*)$/);
+                const mainMsg = match ? match[2] : err;
+                const statusInfo = match ? match[1] : null;
+                return (
+                  <div role="alert" className="rounded-lg border border-[var(--color-danger-200)] bg-[var(--color-danger-50)] px-3 py-2 text-sm text-[var(--color-danger-700)]">
+                    <div className="font-semibold">{mainMsg}</div>
+                    {statusInfo && <div className="text-xs opacity-60 mt-0.5">{statusInfo}</div>}
+                  </div>
+                );
+              })()}
 
               <Button type="submit" className="w-full" disabled={loading || rateLimited}>
                 {loading ? (

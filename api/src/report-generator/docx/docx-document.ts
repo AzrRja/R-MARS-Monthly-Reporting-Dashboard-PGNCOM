@@ -184,6 +184,14 @@ export function cleanPlaceholdersAndTrailingSpacers(doc: Document): void {
     }
   }
 
+  // Clear any lingering placeholder text in runs outside or inside SDTs
+  const allTs = Array.from(doc.getElementsByTagName('w:t')) as Element[];
+  for (const t of allTs) {
+    if ((t.textContent || '').includes('Click or tap here to enter text.')) {
+      t.textContent = '';
+    }
+  }
+
   // Trim excessive trailing spacer paragraphs after the final drawing in Section 3
   const body = doc.getElementsByTagName('w:body')[0];
   if (body) {
@@ -238,3 +246,186 @@ export function verifyRenderedDevices(
     );
   }
 }
+
+/**
+ * Injects section notes and additional descriptions into the Word document.
+ * Follows the EMPTY-REPORT RULE: if a section note is empty or not provided,
+ * default empty text is enforced and template placeholders are wiped clean.
+ */
+export function updateSectionNotes(
+  doc: Document,
+  sectionNotes: Record<string, string> = {},
+  totalSeconds?: number | null,
+): void {
+  const ps = Array.from(doc.getElementsByTagName('w:p')) as Element[];
+  const getPText = (p: Element) =>
+    Array.from(p.getElementsByTagName('w:t'))
+      .map((x) => x.textContent || '')
+      .join('');
+
+  const setNoteParagraph = (p: Element, text: string | null | undefined) => {
+    const brs = Array.from(p.getElementsByTagName('w:br')).filter(
+      (b) => (b as Element).getAttribute('w:type') === 'page',
+    );
+    const hasPageBreak = brs.length > 0;
+
+    // Clear existing children except pPr
+    const children = Array.from(p.childNodes);
+    for (const c of children) {
+      if ((c as Element).nodeName !== 'w:pPr') {
+        p.removeChild(c);
+      }
+    }
+
+    const trimmed = text ? text.trim() : '';
+    if (trimmed.length > 0) {
+      const lines = trimmed.split('\n');
+      lines.forEach((line, idx) => {
+        const r = doc.createElement('w:r');
+        const rPr = doc.createElement('w:rPr');
+        const rFonts = doc.createElement('w:rFonts');
+        rFonts.setAttribute('w:ascii', 'Aptos');
+        rFonts.setAttribute('w:hAnsi', 'Aptos');
+        const sz = doc.createElement('w:sz');
+        sz.setAttribute('w:val', '20');
+        const szCs = doc.createElement('w:szCs');
+        szCs.setAttribute('w:val', '20');
+        rPr.appendChild(rFonts);
+        rPr.appendChild(sz);
+        rPr.appendChild(szCs);
+        r.appendChild(rPr);
+
+        if (idx > 0) {
+          const br = doc.createElement('w:br');
+          r.appendChild(br);
+        }
+
+        const t = doc.createElement('w:t');
+        t.setAttribute('xml:space', 'preserve');
+        t.textContent = line;
+        r.appendChild(t);
+        p.appendChild(r);
+      });
+    }
+
+    if (hasPageBreak) {
+      const rBr = doc.createElement('w:r');
+      const br = doc.createElement('w:br');
+      br.setAttribute('w:type', 'page');
+      rBr.appendChild(br);
+      p.appendChild(rBr);
+    }
+  };
+
+  const setDropdownSdt = (p: Element, value: 'Ya,' | 'Tidak') => {
+    const sdts = Array.from(p.getElementsByTagName('w:sdt')) as Element[];
+    for (const sdt of sdts) {
+      const alias = sdt.getElementsByTagName('w:alias')[0]?.getAttribute('w:val');
+      if (alias === 'Ya/Tidak') {
+        const content = sdt.getElementsByTagName('w:sdtContent')[0];
+        if (content) {
+          const t = content.getElementsByTagName('w:t')[0];
+          if (t) t.textContent = value;
+        }
+      }
+    }
+  };
+
+  for (let i = 0; i < ps.length; i++) {
+    const txt = getPText(ps[i]);
+
+    // Section 1.1 Device Master Note
+    if (txt.includes('tedapat perubahan pada nama alias')) {
+      const note11 = sectionNotes['1.1'] || '';
+      setDropdownSdt(ps[i], note11.trim().length > 0 ? 'Ya,' : 'Tidak');
+      for (let j = i + 1; j < Math.min(i + 5, ps.length); j++) {
+        const t = getPText(ps[j]);
+        if (t.includes('Jika ya, dapat dijelaskan')) {
+          if (j + 1 < ps.length) {
+            setNoteParagraph(ps[j + 1], note11);
+          }
+          break;
+        }
+      }
+    }
+
+    // Section 1.2 Grouping/Channel Note
+    if (txt.includes('tedapat perubahan pada grouping/channel')) {
+      const note12 = sectionNotes['1.2'] || '';
+      setDropdownSdt(ps[i], note12.trim().length > 0 ? 'Ya,' : 'Tidak');
+      for (let j = i + 1; j < Math.min(i + 5, ps.length); j++) {
+        const t = getPText(ps[j]);
+        if (t.includes('Jika ya, dapat dijelaskan')) {
+          if (j + 1 < ps.length) {
+            setNoteParagraph(ps[j + 1], note12);
+          }
+          break;
+        }
+      }
+    }
+
+    // Section 2.2 Call Duration Note & Additional Note
+    if (txt.includes('Total waktu pemakaian seluruh perangkat')) {
+      let durText = '0 Jam 0 Menit 0 Detik';
+      if (typeof totalSeconds === 'number' && totalSeconds > 0) {
+        const h = Math.floor(totalSeconds / 3600);
+        const m = Math.floor((totalSeconds % 3600) / 60);
+        const s = totalSeconds % 60;
+        durText = `${h} Jam ${m} Menit ${s} Detik`;
+      }
+
+      // Clear children except w:pPr to prevent fractured runs from overlapping
+      const children = Array.from(ps[i].childNodes);
+      for (const c of children) {
+        if ((c as Element).nodeName !== 'w:pPr') {
+          ps[i].removeChild(c);
+        }
+      }
+
+      const r = doc.createElement('w:r');
+      const rPr = doc.createElement('w:rPr');
+      const rFonts = doc.createElement('w:rFonts');
+      rFonts.setAttribute('w:ascii', 'Aptos');
+      rFonts.setAttribute('w:hAnsi', 'Aptos');
+      const sz = doc.createElement('w:sz');
+      sz.setAttribute('w:val', '20');
+      const szCs = doc.createElement('w:szCs');
+      szCs.setAttribute('w:val', '20');
+      rPr.appendChild(rFonts);
+      rPr.appendChild(sz);
+      rPr.appendChild(szCs);
+      r.appendChild(rPr);
+
+      const t = doc.createElement('w:t');
+      t.setAttribute('xml:space', 'preserve');
+      t.textContent = `Total waktu pemakaian seluruh perangkat Radio POC dalam satu periode ${durText}`;
+      r.appendChild(t);
+      ps[i].appendChild(r);
+    }
+
+    // Section 2.2 Keterangan tambahan, jika ada:
+    if (txt.includes('Keterangan tambahan, jika ada:') && i < 1500) {
+      const note22 = sectionNotes['2.2'] || '';
+      if (i + 1 < ps.length) {
+        setNoteParagraph(ps[i + 1], note22);
+      }
+    }
+
+    // Section 2.5 Keterangan tambahan, jika ada:
+    if (txt.includes('Keterangan tambahan, jika ada:') && i >= 1500) {
+      const note25 = sectionNotes['2.5'] || '';
+      if (i + 1 < ps.length) {
+        setNoteParagraph(ps[i + 1], note25);
+      }
+    }
+
+    // Section 2.7 / Rekomendasi
+    if (txt.trim() === 'Rekomendasi:') {
+      const note27 = sectionNotes['2.7'] || '';
+      if (i + 1 < ps.length) {
+        setNoteParagraph(ps[i + 1], note27);
+      }
+    }
+  }
+}
+

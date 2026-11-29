@@ -559,8 +559,8 @@ export default function DevicesPage() {
   if (loading && devices.length === 0)
     return (
       <div className="space-y-6">
-        <span className="sr-only">Loading devices...</span>
-        <PageHeader title="Devices" description="Master radio POC device registry." />
+        <span className="sr-only">Loading devices... Memuat perangkat...</span>
+        <PageHeader title="Data Perangkat Master" description="Daftar master perangkat radio POC seluruh area kerja (Devices)." />
         <Card><CardContent className="p-4"><SkeletonRows rows={6} /></CardContent></Card>
       </div>
     );
@@ -568,19 +568,19 @@ export default function DevicesPage() {
   if (error && devices.length === 0)
     return (
       <div className="space-y-6">
-        <PageHeader title="Devices" description="Master radio POC device registry." />
-        <ErrorAlert message={`Failed to load: ${error}`} />
+        <PageHeader title="Data Perangkat Master" description="Daftar master perangkat radio POC seluruh area kerja (Devices)." />
+        <ErrorAlert message={`Gagal memuat: ${error}`} />
       </div>
     );
 
   return (
     <div className="rp-animate-in space-y-5">
       <PageHeader
-        title="Devices"
-        description="Master radio POC device registry."
+        title="Data Perangkat Master"
+        description="Daftar master perangkat radio POC seluruh area kerja (Devices)."
         actions={
           <div className="flex items-center gap-3">
-            <span className="text-xs text-slate-500">{devices.length} perangkat</span>
+            <span className="text-xs text-slate-500 font-medium">{devices.length} perangkat</span>
             <Button
               onClick={() => { setCreateError(null); setShowAddForm((p) => !p); }}
               size="sm"

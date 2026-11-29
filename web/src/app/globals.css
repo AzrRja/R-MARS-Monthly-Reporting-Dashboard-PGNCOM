@@ -101,6 +101,20 @@ body {
 .rp-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgb(148 163 184 / 0.4) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Responsive table container wrapper */
+.table-responsive-container {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 640px) {
+  table {
+    min-width: 600px;
+  }
 }
 
 /* ── Motion primitives ─────────────────────────────────────────────────── */

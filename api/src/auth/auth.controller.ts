@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto, CreateUserDto } from './dto/login.dto';
@@ -9,9 +9,10 @@ import { Public } from './public.decorator';
 import { THROTTLE_LOGIN_LIMIT, THROTTLE_TTL } from '../common/throttle.config';
 import type { Response, Request } from 'express';
 
-function cookieOpts(req: Request) {
+function cookieOpts(req?: Request) {
   const isProd = process.env.NODE_ENV === 'production';
-  return { httpOnly: true, secure: isProd, sameSite: 'lax' as const, path: '/', maxAge: 8 * 60 * 60 * 1000 };
+  const isSecure = process.env.COOKIE_SECURE === 'true' || isProd;
+  return { httpOnly: true, secure: isSecure, sameSite: 'lax' as const, path: '/', maxAge: 8 * 60 * 60 * 1000 };
 }
 
 @Controller('auth')
@@ -51,5 +52,12 @@ export class AuthController {
   @Roles('ADMIN')
   async listUsers() {
     return this.auth.listUsers();
+  }
+
+  @Patch('users/:id/password')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
+  async resetPassword(@Param('id') id: string, @Body() body: { password?: string }) {
+    return this.auth.resetPassword(id, body?.password || '');
   }
 }

@@ -49,32 +49,32 @@ export default function NewReportPage(){
 
   const inputCls="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm transition-colors focus:border-blue-500 focus:outline-none";
   return <div className="rp-animate-in max-w-xl space-y-6">
-    <h1 className="text-lg font-semibold tracking-tight text-slate-900">Create Report</h1>
+    <h1 className="text-lg font-semibold tracking-tight text-slate-900">Buat Laporan Bulanan Baru</h1>
     <Card><CardContent className="p-4">
       <form onSubmit={submit} className="space-y-3">
         <label className="block text-sm"><span className="text-slate-600">Judul Report</span>
-          <input aria-label="Judul Report" value={title} readOnly className={`${inputCls} bg-slate-100 text-slate-700`} title="Generated automatically — not editable" /></label>
-        <label className="block text-sm"><span className="text-slate-600">Region</span>
+          <input aria-label="Judul Report" value={title} readOnly className={`${inputCls} bg-slate-100 text-slate-700`} title="Dibuat otomatis oleh sistem — tidak dapat diedit manual" /></label>
+        <label className="block text-sm"><span className="text-slate-600">Wilayah / Region</span>
           <input value={region} onChange={e=>setRegion(e.target.value)} className={inputCls} required /></label>
-        <label className="block text-sm"><span className="text-slate-600">Region / Area</span>
+        <label className="block text-sm"><span className="text-slate-600">Area Kerja</span>
           {areasLoading
-            ? <div className="text-xs text-slate-500 mt-1">Loading areas…</div>
+            ? <div className="text-xs text-slate-500 mt-1">Memuat area…</div>
             : areasErr
-              ? <div className="text-xs text-red-600 mt-1">Could not load areas: {areasErr}</div>
+              ? <div className="text-xs text-red-600 mt-1">Gagal memuat area: {areasErr}</div>
               : areas.length === 0
-                ? <div className="text-xs text-slate-500 mt-1">No areas available.</div>
+                ? <div className="text-xs text-slate-500 mt-1">Tidak ada data area tersedia.</div>
                 : <select aria-label="Select area" value={area} onChange={e=>setArea(e.target.value)} className={inputCls} required>
                     {areas.map(a=><option key={a.id} value={a.code}>{a.name}</option>)}
                   </select>}</label>
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-sm"><span className="text-slate-600">Period Start</span>
+          <label className="block text-sm"><span className="text-slate-600">Tanggal Mulai Periode</span>
             <input aria-label="Period start" type="date" value={periodStart} onChange={e=>setPeriodStart(e.target.value)} className={inputCls} required /></label>
-          <label className="block text-sm"><span className="text-slate-600">Period End</span>
+          <label className="block text-sm"><span className="text-slate-600">Tanggal Selesai Periode</span>
             <input aria-label="Period end" type="date" value={periodEnd} onChange={e=>setPeriodEnd(e.target.value)} className={inputCls} required /></label>
         </div>
-        {!periodValid && <div className="text-xs text-amber-700">Period end must be on or after period start.</div>}
+        {!periodValid && <div className="text-xs text-amber-700">Tanggal akhir periode harus sama atau setelah tanggal mulai periode. (Period end must be on or after period start.)</div>}
         <div>
-          <span className="text-sm text-slate-600">Contract Number</span>
+          <span className="text-sm text-slate-600">Nomor Kontrak (Contract Number)</span>
           <div className="mt-1 grid grid-cols-4 gap-2">
             {segments.map((s,i)=>(
               <input key={i} aria-label={`Contract ${SEG_LABELS[i]}`} value={s} onChange={e=>{const next=[...segments]; next[i]=e.target.value; setSegments(next);}} className="rounded-md border border-slate-300 bg-white px-2 py-2 text-sm font-mono transition-colors focus:border-blue-500 focus:outline-none" required />
@@ -83,19 +83,19 @@ export default function NewReportPage(){
           <div className="mt-1 text-xs text-slate-500 font-mono">{contractNumber}</div>
         </div>
         <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm space-y-1" aria-label="Template identity (read-only)">
-          <div className="font-medium">Template (read-only)</div>
-          {tplErr && <div className="text-xs text-red-600">Could not load template metadata: {tplErr}</div>}
-          {!template && !tplErr && <div className="text-xs text-slate-500">Loading template…</div>}
+          <div className="font-medium">Template Dokumen Resmi (read-only)</div>
+          {tplErr && <div className="text-xs text-red-600">Gagal memuat metadata template: {tplErr}</div>}
+          {!template && !tplErr && <div className="text-xs text-slate-500">Memuat template…</div>}
           {template && <>
-            <div>{template.templateName}</div>
-            <div className="text-xs text-slate-500">Version {template.templateVersion}</div>
+            <div className="font-medium text-slate-800">{template.templateName}</div>
+            <div className="text-xs text-slate-500">Versi {template.templateVersion}</div>
             <div className="text-xs font-mono text-slate-500">SHA-256 {template.shortHash}</div>
           </>}
         </div>
         {err && <ErrorAlert message={err} />}
-        <Button type="submit" disabled={loading || !contractValid || !periodValid || !template || areasLoading || areas.length===0}>{loading?"Creating…":"Create Report"}</Button>
+        <Button type="submit" aria-label="Create Report" disabled={loading || !contractValid || !periodValid || !template || areasLoading || areas.length===0}>{loading?"Membuat laporan…":"Buat Laporan (Create Report)"}</Button>
       </form>
     </CardContent></Card>
-    <p className="text-xs text-slate-500">Template identity is resolved server-side. Snapshot is created via POST /reports/:id/snapshot after creation.</p>
+    <p className="text-xs text-slate-500">Identitas template divalidasi di server. Snapshot perangkat dibuat otomatis setelah laporan tersimpan.</p>
   </div>;
 }

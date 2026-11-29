@@ -94,6 +94,24 @@ export function setCellText(cellOrSdt: Element, text: string, opts?: CellTextOpt
       tcPr.appendChild(vAlign);
     }
     vAlign.setAttribute('w:val', 'center');
+
+    // For narrow centered status/badge cells (e.g. "SELESAI" in Section 2.5),
+    // reduce cell left/right margins so the badge fits comfortably without mid-word wrap.
+    if (opts?.center && text.length > 5 && text.length <= 15) {
+      let tcMar = tcPr.getElementsByTagName('w:tcMar')[0] as Element | undefined;
+      if (!tcMar) {
+        tcMar = doc.createElement('w:tcMar');
+        tcPr.appendChild(tcMar);
+      }
+      let l = tcMar.getElementsByTagName('w:left')[0] || doc.createElement('w:left');
+      l.setAttribute('w:w', '36');
+      l.setAttribute('w:type', 'dxa');
+      if (!l.parentNode) tcMar.appendChild(l);
+      let r = tcMar.getElementsByTagName('w:right')[0] || doc.createElement('w:right');
+      r.setAttribute('w:w', '36');
+      r.setAttribute('w:type', 'dxa');
+      if (!r.parentNode) tcMar.appendChild(r);
+    }
   }
   const r = doc.createElement('w:r');
   if (protoRPr) {
@@ -105,10 +123,11 @@ export function setCellText(cellOrSdt: Element, text: string, opts?: CellTextOpt
     rPr.appendChild(colorEl);
     r.appendChild(rPr);
   }
-  if (opts?.compactDate) {
+  if (opts?.compactDate || (opts?.center && text.length > 5 && text.length <= 15)) {
     // DD/MM/YYYY at template 10pt overflows the ~0.84" date columns and wraps
-    // mid-year ("09/09/202 6"). Shrink to 8pt + noWrap so it fits one line.
-    // Structure (grid/widths/borders) is untouched — run-level styling only.
+    // mid-year ("09/09/202 6"). Shrink to 8pt/9pt so it fits one line.
+    // Also shrink centered badges (e.g. "SELESAI") so they don't break as "SELES"/"AI".
+    const targetSz = '16';
     let rPr = r.getElementsByTagName('w:rPr')[0] as Element | undefined;
     if (!rPr) {
       rPr = doc.createElement('w:rPr');
@@ -120,7 +139,7 @@ export function setCellText(cellOrSdt: Element, text: string, opts?: CellTextOpt
         el = doc.createElement(tag);
         rPr!.appendChild(el);
       }
-      el.setAttribute('w:val', '16');
+      el.setAttribute('w:val', targetSz);
     };
     setSz('w:sz');
     setSz('w:szCs');
@@ -171,15 +190,62 @@ export function clearSdtToText(sdt: Element, text: string): void {
   if (!tc) return;
   const doc = tc.ownerDocument!;
   const tcPr = tc.getElementsByTagName('w:tcPr')[0]?.cloneNode(true) as Element | undefined;
-  const firstR = tc.getElementsByTagName('w:r')[0] as Element | undefined;
-  const protoRPr = firstR?.getElementsByTagName('w:rPr')[0]?.cloneNode(true) as Element | undefined;
+  const origP = tc.getElementsByTagName('w:p')[0] as Element | undefined;
+  const origPPr = origP?.getElementsByTagName('w:pPr')[0]?.cloneNode(true) as Element | undefined;
   const parent = sdt.parentNode!;
   const fresh = doc.createElement('w:tc');
-  if (tcPr) fresh.appendChild(tcPr);
+  if (tcPr) {
+    let vAlign = tcPr.getElementsByTagName('w:vAlign')[0] as Element | undefined;
+    if (!vAlign) {
+      vAlign = doc.createElement('w:vAlign');
+      tcPr.appendChild(vAlign);
+    }
+    vAlign.setAttribute('w:val', 'center');
+    fresh.appendChild(tcPr);
+  }
   const p = doc.createElement('w:p');
+  const pPr = origPPr || doc.createElement('w:pPr');
+  const numPr = pPr.getElementsByTagName('w:numPr')[0];
+  if (numPr) pPr.removeChild(numPr);
+  const pStyle = pPr.getElementsByTagName('w:pStyle')[0];
+  if (pStyle && pStyle.getAttribute('w:val') === 'ListParagraph') {
+    pPr.removeChild(pStyle);
+  }
+  let jc = pPr.getElementsByTagName('w:jc')[0] as Element | undefined;
+  if (!jc) {
+    jc = doc.createElement('w:jc');
+    pPr.appendChild(jc);
+  }
+  jc.setAttribute('w:val', 'center');
+  let spacing = pPr.getElementsByTagName('w:spacing')[0] as Element | undefined;
+  if (!spacing) {
+    spacing = doc.createElement('w:spacing');
+    pPr.appendChild(spacing);
+  }
+  spacing.setAttribute('w:after', '0');
+  spacing.setAttribute('w:line', '240');
+  spacing.setAttribute('w:lineRule', 'auto');
+  p.appendChild(pPr);
   fresh.appendChild(p);
+
   const r = doc.createElement('w:r');
-  if (protoRPr) r.appendChild(protoRPr.cloneNode(true));
+  const rPr = doc.createElement('w:rPr');
+  const rFonts = doc.createElement('w:rFonts');
+  rFonts.setAttribute('w:ascii', 'Aptos');
+  rFonts.setAttribute('w:hAnsi', 'Aptos');
+  rPr.appendChild(rFonts);
+  const color = doc.createElement('w:color');
+  color.setAttribute('w:val', '000000');
+  rPr.appendChild(color);
+  // Set date font size to 18 (9pt Aptos) so date like 02/10/2026 fits without wrapping mid-date
+  const sz = doc.createElement('w:sz');
+  sz.setAttribute('w:val', '18');
+  rPr.appendChild(sz);
+  const szCs = doc.createElement('w:szCs');
+  szCs.setAttribute('w:val', '18');
+  rPr.appendChild(szCs);
+  r.appendChild(rPr);
+
   const t = doc.createElement('w:t');
   t.setAttribute('xml:space', 'preserve');
   t.textContent = text;

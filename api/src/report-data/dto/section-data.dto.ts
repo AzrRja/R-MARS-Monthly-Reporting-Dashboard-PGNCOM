@@ -173,3 +173,18 @@ export class BatchInspectionDto {
   @Type(() => BatchInspectionItemDto)
   items!: BatchInspectionItemDto[];
 }
+
+export class SectionNoteDto {
+  @IsOptional()
+  @IsString()
+  sectionKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10000)
+  note?: string | null;
+
+  @IsOptional()
+  notes?: Record<string, string>;
+}
+

@@ -79,7 +79,8 @@ describe("PLAN T — Section editors UI", () => {
     mockAll();
     render(<ReportDetailPage />);
     await waitFor(() => expect(screen.getByText("Section 2.2 — Call Duration")).toBeInTheDocument());
-    expect(screen.getByTestId("call-total").textContent).toBe("00:08:00");
+    expect(screen.getByTestId("call-total").textContent).toContain("00:08:00");
+    expect(screen.getByTestId("call-total").textContent).toContain("0 Jam 8 Menit 0 Detik");
     const hInput = screen.getByLabelText("Hours (REG 1) LAMP_OMM") as HTMLInputElement;
     const mInput = screen.getByLabelText("Minutes (REG 1) LAMP_OMM") as HTMLInputElement;
     const sInput = screen.getByLabelText("Seconds (REG 1) LAMP_OMM") as HTMLInputElement;

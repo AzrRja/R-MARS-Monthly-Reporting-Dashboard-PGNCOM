@@ -34,7 +34,20 @@ async function bootstrap() {
 
   const webOrigin = process.env.WEB_ORIGIN || 'http://localhost:3000';
   app.enableCors({
-    origin: webOrigin.split(',').map((s) => s.trim()).filter(Boolean),
+    origin: (requestOrigin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+      if (!requestOrigin) return callback(null, true);
+      const allowedOrigins = webOrigin.split(',').map((s) => s.trim()).filter(Boolean);
+      const isAllowed =
+        allowedOrigins.includes(requestOrigin) ||
+        /^https?:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(requestOrigin) ||
+        /^https?:\/\/localhost(:\d+)?$/i.test(requestOrigin) ||
+        /^https?:\/\/127\.0\.0\.1(:\d+)?$/i.test(requestOrigin);
+      if (isAllowed) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     credentials: true,
     exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],

@@ -8,12 +8,18 @@ export type SectionBundle = {
   corrective: any[];
   scheduleLink: { url: string | null; displayName: string | null } | null;
   evidences: any[];
+  notes?: Record<string, string>;
 };
 
 const base = (reportId: string) => `/reports/${reportId}/sections`;
 
 export const sectionApi = {
   all: (reportId: string) => apiFetch<SectionBundle>(base(reportId)),
+  getNotes: (reportId: string) => apiFetch<Record<string, string>>(`${base(reportId)}/notes`),
+  saveNote: (reportId: string, sectionKey: string, note: string) =>
+    apiFetch<Record<string, string>>(`${base(reportId)}/notes`, { method: "PATCH", body: JSON.stringify({ sectionKey, note }) }),
+  saveAllNotes: (reportId: string, notes: Record<string, string>) =>
+    apiFetch<Record<string, string>>(`${base(reportId)}/notes`, { method: "PATCH", body: JSON.stringify({ notes }) }),
   schedule: (reportId: string, reportDeviceId: string, dto: { plannedCurrent?: string | null; realizedCurrent?: string | null; description?: string | null; plannedNext?: string | null }) =>
     apiFetch<unknown>(`${base(reportId)}/2.1/${reportDeviceId}`, { method: "PATCH", body: JSON.stringify(dto) }),
   duration: (reportId: string, reportDeviceId: string, dto: { duration?: string | null; durationSeconds?: number | string | null; rawDuration?: string | null; durationMinutes?: number | string | null; note?: string | null }) =>
